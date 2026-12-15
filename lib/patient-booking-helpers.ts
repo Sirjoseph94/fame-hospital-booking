@@ -1,9 +1,4 @@
-import type {
-  Appointment,
-  AppointmentType,
-  Beneficiary,
-  Doctor,
-} from "@/types/scheduling";
+import type { Appointment, Beneficiary, Doctor } from "@/types/scheduling";
 
 export function pickSelfBeneficiary(
   beneficiaries: Beneficiary[],
@@ -13,20 +8,14 @@ export function pickSelfBeneficiary(
   );
 }
 
-export function lastBookedDoctorId(
-  appointments: Appointment[],
-): { doctorId: string; appointmentType: AppointmentType } | null {
+export function lastBookedDoctorId(appointments: Appointment[]): string | null {
   const candidates = appointments.filter(
     (appointment) => appointment.status !== "cancelled",
   );
   if (candidates.length === 0) {
     return null;
   }
-  const latest = candidates[candidates.length - 1];
-  return {
-    doctorId: latest.doctorId,
-    appointmentType: latest.type,
-  };
+  return candidates[candidates.length - 1]!.doctorId;
 }
 
 export function doctorNameById(

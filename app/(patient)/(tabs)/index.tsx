@@ -155,16 +155,11 @@ export default function PatientHomeScreen() {
 
   const returningLine = useMemo((): { doctorName: string } | null => {
     const self = pickSelfBeneficiary(beneficiaries);
-    const lastBooking = lastBookedDoctorId(appointmentRows ?? []);
-    const doctorName = lastBooking
-      ? doctorNameById(doctors, lastBooking.doctorId)
+    const lastDoctorId = lastBookedDoctorId(appointmentRows ?? []);
+    const doctorName = lastDoctorId
+      ? doctorNameById(doctors, lastDoctorId)
       : undefined;
-    if (
-      lastBooking &&
-      self &&
-      lastBooking.appointmentType !== "home-visit" &&
-      doctorName
-    ) {
+    if (lastDoctorId && self && doctorName) {
       return { doctorName };
     }
     return null;
@@ -255,17 +250,16 @@ export default function PatientHomeScreen() {
       startingBookingRef.current = false;
       setStartingBooking(false);
     }
-    const last = lastBookedDoctorId(appointments);
+    const lastDoctorId = lastBookedDoctorId(appointments);
     const self = selfBeneficiary;
 
     if (
-      last &&
+      lastDoctorId &&
       self &&
       bookingBeneficiary.id === self.id &&
-      last.appointmentType !== "home-visit" &&
-      doctorNameById(doctors, last.doctorId)
+      doctorNameById(doctors, lastDoctorId)
     ) {
-      const doctor = doctors.find((row) => row.id === last.doctorId);
+      const doctor = doctors.find((row) => row.id === lastDoctorId);
       if (!doctor?.isAcceptingBookings) {
         AccessibilityInfo.announceForAccessibility(
           "This doctor is not accepting new bookings. Choose another doctor.",
@@ -276,7 +270,7 @@ export default function PatientHomeScreen() {
       }
       beginReturningFlow({
         beneficiaryId: self.id,
-        doctorId: last.doctorId,
+        doctorId: lastDoctorId,
         doctorName: doctor.name,
       });
       router.push("/book/session");

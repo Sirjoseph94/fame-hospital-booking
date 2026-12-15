@@ -1,4 +1,5 @@
 import { supabase } from "@/lib/supabase";
+import { assertAdminOrThrow } from "@/lib/services/admin-guard";
 
 import {
   APPOINTMENT_SELECT,
@@ -71,6 +72,7 @@ export const patientsService = {
    * search lists the newest patients. RLS lets admins read every profile.
    */
   async search(term: string, limit = 50): Promise<PatientListItem[]> {
+    await assertAdminOrThrow((message) => new PatientsError(message));
     const trimmed = term.trim();
     let query = supabase
       .from("profiles")
@@ -109,6 +111,7 @@ export const patientsService = {
 
   /** Admin: one patient's profile, family members and bookings. */
   async get(patientId: string): Promise<PatientRecord> {
+    await assertAdminOrThrow((message) => new PatientsError(message));
     const [profileResult, beneficiariesResult, appointmentsResult] = await Promise.all([
       supabase
         .from("profiles")

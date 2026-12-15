@@ -93,7 +93,8 @@ export interface ClinicSession {
   waitlistCount: number;
 }
 
-export type AppointmentType = "in-clinic" | "telehealth" | "home-visit";
+/** All visits are in-clinic (session-based booking). */
+export type AppointmentType = "in-clinic";
 export type AppointmentStatus = "upcoming" | "completed" | "cancelled" | "missed";
 
 export type AppointmentDbStatus =

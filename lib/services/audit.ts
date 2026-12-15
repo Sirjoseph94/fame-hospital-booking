@@ -1,3 +1,4 @@
+import { assertAdminOrThrow } from "@/lib/services/admin-guard";
 import { supabase } from "@/lib/supabase";
 
 export interface AuditEntry {
@@ -91,6 +92,7 @@ export function describeAuditEntry(entry: AuditEntry): string {
 export const auditService = {
   /** Admin: most recent audit entries, newest first. RLS limits reads to admins. */
   async listAuditLog(limit = 100): Promise<AuditEntry[]> {
+    await assertAdminOrThrow((message) => new AuditError(message));
     const { data, error } = await supabase
       .from("admin_audit_log")
       .select("id, action, target_type, target_id, metadata, created_at, actor:profiles(full_name)")

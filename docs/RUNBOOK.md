@@ -2,7 +2,7 @@
 
 Use this guide to stand up a **fresh Supabase project** and complete **one patient booking on web** without guessing migration order or bootstrap steps.
 
-**Target:** operators and engineers deploying the pilot described in [DEPLOYMENT_PLAN.md](../DEPLOYMENT_PLAN.md) Phase 0–6.
+**Target:** the current **clinic-session** pilot (first come, first served). What the app does is in [README.md](../README.md). [DEPLOYMENT_PLAN.md](../DEPLOYMENT_PLAN.md) is **historical only** — it describes the retired slot model and must not be used for setup.
 
 ---
 
@@ -21,7 +21,7 @@ Use this guide to stand up a **fresh Supabase project** and complete **one patie
 
 ## 2. Migration checklist (run in order)
 
-All schema lives in [`supabase/migrations/`](../supabase/migrations/). Files run in **filename order**, and every file is **idempotent**: re-running the whole chain leaves the database unchanged (CI checks this, §2b).
+There is **no** root `supabase/schema.sql`. All schema lives in [`supabase/migrations/`](../supabase/migrations/). Files run in **filename order**, and every file is **idempotent**: re-running the whole chain leaves the database unchanged (CI checks this, §2b).
 
 **Option A: migration script (recommended).** `scripts/db.sh` wraps the Supabase CLI (pinned, run through npx; nothing to install).
 
@@ -75,6 +75,7 @@ The target is `SUPABASE_DB_URL` from your shell or `.env.migrate` (gitignored). 
 | 26 | [`20261129000300_visit_reports.sql`](../supabase/migrations/20261129000300_visit_reports.sql) | `visit_report(from, to)`: attendance, no-show rate and waiting times for admins (**Reports**) |
 | 27 | [`20261129000400_query_performance.sql`](../supabase/migrations/20261129000400_query_performance.sql) | **Performance only, same results.** RLS policies check the caller once per query instead of once per row (doctor-only checks run only for doctors); indexes for the admin visit list, patient search (`pg_trgm`, installed into `extensions`), the updates feed and foreign-key deletes; availability views read the hospital clock once. Builds indexes with a brief write lock, so run it at a quiet time on a large database |
 | 28 | [`20261129000500_doctor_directory.sql`](../supabase/migrations/20261129000500_doctor_directory.sql) | `doctor_directory` view: doctors' names and account state for signed-in users. **Fixes patients seeing "Doctor" instead of the doctor's name** (profiles RLS hides other people's rows). The app falls back to "Doctor" until this is applied |
+| 29 | [`20261215000000_in_clinic_appointment_type.sql`](../supabase/migrations/20261215000000_in_clinic_appointment_type.sql) | Visits are **in-clinic only**. Rewrites any leftover telehealth / home-visit rows to `in-clinic`, clears `video_url`, and tightens the check constraint. No Edge Function redeploy |
 
 ### 2a. Existing databases (set up through the SQL Editor)
 
@@ -82,7 +83,7 @@ Databases built by pasting files into the SQL Editor have an **empty migration h
 
 1. Work out the last migration you applied by hand. For example, if you ran steps 1–10 (through `20260921000000_security_hardening.sql`), the version is `20260921000000`.
 2. Run `npm run db:baseline -- 20260921000000`. It lists the files it will mark and asks you to type `baseline`.
-3. Run `npm run db:plan`. It should show only the migrations after that version (steps 11–14 at the time of writing).
+3. Run `npm run db:plan`. It should show only the migrations after that version (steps 11–29 if you baselined through step 10).
 4. Run `npm run db:push`.
 
 Earlier files only gained `drop policy if exists` guards during the migration cleanup, so their contents match what you ran by hand. If unsure whether a step was applied, baseline only up to the last one you're certain of: every migration is idempotent, so re-running an applied one is safe.
@@ -102,12 +103,20 @@ where table_schema = 'public'
     'profiles', 'doctors', 'clinic_sessions', 'appointments',
     'beneficiaries', 'doctor_invites', 'hospital_settings',
     'notification_preferences', 'push_device_tokens', 'notification_deliveries',
-    'admin_audit_log'
+    'admin_audit_log', 'hospital_info', 'session_waitlist', 'check_in_secret'
+  )
+order by 1;
+
+select table_name from information_schema.views
+where table_schema = 'public'
+  and table_name in (
+    'doctor_directory', 'clinic_session_availability',
+    'doctor_next_open_session', 'clinic_session_progress'
   )
 order by 1;
 ```
 
-You should see all listed tables.
+You should see every name in both lists. `doctor_directory` is a view (step 28), not a table.
 
 ---
 
@@ -133,14 +142,24 @@ Sign out and sign in again so the app reloads the profile role.
 
 ---
 
-## 4. Doctor bootstrap (until Phase 1 in-app invites)
+## 4. Doctor onboarding
 
-Phase 1 adds **Admin → Invite doctor** and **Claim invite code** in the app. Until then, use one of these:
+The primary path is in the app (after step 6, which adds `doctor_invites` and `claim_doctor_invite`):
 
-### 4a. Manual doctor (SQL + app sign-in)
+1. Sign in as an **admin**.
+2. **Roster → Invite**. Enter the doctor's email, specialty, and department, then share the code. The app does not email it.
+3. The doctor signs up (or signs in) with **that same email** and opens **Profile → claim invite**. The claim copies specialty and department onto their doctor row.
+
+After step 10 the code can only be claimed by a signed-in user **whose email matches the invite email** (case-insensitive), and invite rows are no longer readable by non-admins.
+
+The doctor (or an admin from **Roster → Details & schedule**) then adds clinic sessions.
+
+### 4a. Break-glass: manual doctor (SQL)
+
+Use this only when the invite UI is unavailable.
 
 1. Create a doctor user (sign-up in app or **Authentication → Users → Add user**).
-2. Promote profile and insert `doctors` (replace UUID and specialty):
+2. Promote the profile and insert `doctors` (replace UUID and specialty):
 
 ```sql
 update public.profiles
@@ -152,11 +171,7 @@ values ('DOCTOR_USER_UUID', 'General Practice', 'Pilot doctor', 0, 5, true)
 on conflict (id) do nothing;
 ```
 
-3. Sign in as that user and open **Schedule** to add clinic sessions (one-off or weekly), or have an admin do it from **Roster → Details & schedule**.
-
-### 4b. Invite row + RPC (database only)
-
-Admins create invites from the Roster screen and share the code. After step 10 the code can only be claimed by a signed-in user **whose email matches the invite email** (case-insensitive), and invite rows are no longer readable by non-admins. The **`claim_doctor_invite`** RPC exists in the database, but **the patient/doctor claim UI ships in Phase 1**. For pilot testing without Phase 1, prefer **4a** or have the doctor user call the RPC from a one-off client session once claim UI exists.
+3. Sign in as that user and open **Schedule** to add clinic sessions (one-off or weekly).
 
 ---
 
@@ -171,9 +186,9 @@ Confirm `.env` points at the same Supabase project you migrated.
 
 ---
 
-## 6. Patient smoke test (Phase 0 acceptance)
+## 6. Patient smoke test
 
-Goal: **one successful booking** end-to-end on web (appointment may stay **pending** until a doctor confirms—that is expected).
+Goal: **one successful booking** end-to-end on web. `book_session` confirms the visit immediately. There is no doctor-confirm step.
 
 | # | Action | Expected |
 |---|--------|----------|
@@ -181,10 +196,11 @@ Goal: **one successful booking** end-to-end on web (appointment may stay **pendi
 | 2 | Complete profile / self beneficiary if prompted | Booking can select “self” beneficiary |
 | 3 | **Book Appointment** → pick doctor → pick session | Sessions show places left; nothing is reserved until **Book** |
 | 4 | Intake → confirm | Success state; no hard error |
-| 5 | **My Visits** | New appointment visible (typically **pending**) |
+| 5 | **My Visits** | New appointment visible as **confirmed** |
 | 6 | *(Optional)* Sign in as the doctor | Booking appears under that session on **Agenda**; session shows “1 / N booked” |
+| 7 | *(Optional)* Check-in / queue | With the reception code, the patient joins the queue; the doctor can **Call next** |
 
-If no doctors or sessions appear, finish [§4 Doctor bootstrap](#4-doctor-bootstrap-until-phase-1-in-app-invites) and ensure `doctors.is_accepting_bookings = true` and the doctor has a future session with places left.
+If no doctors or sessions appear, finish [§4 Doctor onboarding](#4-doctor-onboarding) and ensure `doctors.is_accepting_bookings = true` and the doctor has a future session with places left.
 
 ---
 
@@ -257,7 +273,7 @@ Booking writes go through **SECURITY DEFINER RPCs**; patients have no direct INS
 
 Other rules:
 
-- Doctors may update their own appointments directly, but only `status` (pending→confirmed/cancelled, confirmed→completed/cancelled), `room`, `video_url` and `notes`. `video_url` must be `https://`. Nobody can change `session_id` directly.
+- Doctors may update their own appointments directly, but only `status` (pending→confirmed/cancelled, confirmed→completed/cancelled), `room` and `notes`. Visits are in-clinic (step 29). `video_url`, when set, must be `https://`; new bookings leave it null. Nobody can change `session_id` directly.
 - Deactivated accounts (`profiles.is_active = false`) lose all data access, including RPCs, even with a live session (step 11).
 - Internal SECURITY DEFINER helpers (`enqueue_notification_deliveries`, `log_admin_audit`, trigger functions, `session_booking_error`) are not executable by `anon`/`authenticated`.
 - **Admin audit:** `admin_audit_log` (admins read-only) records doctor invite creation/revocation and account deactivation/reactivation; shown in the app under **Activity**.
@@ -280,11 +296,11 @@ History: steps 8 and 10 introduced slot-hold RPCs (`hold_slot_if_available`, `bo
 | Login works but wrong screens | `profiles.role`; sign out/in; `is_active = true` |
 | No doctors in picker | `doctors` row exists, `is_active`, `is_accepting_bookings` |
 | No sessions | Doctor **Schedule** tab (or admin **Roster → Details & schedule**); session `status = 'scheduled'`, not ended, places left. Wrong “ended” cut-off → check `hospital_settings.time_zone` (§6a) |
-| RLS errors in console | Migrations 1–4 applied; user authenticated |
+| RLS errors in console | Migrations 1–29 applied; user authenticated |
 
 ---
 
-## 10. Web export (Phase 6)
+## 10. Web export
 
 Production static bundle for any static host (Netlify, Vercel, S3, etc.):
 
@@ -311,21 +327,22 @@ Match email templates and confirm links to the same host.
 
 ---
 
-## 11. Launch smoke matrix (Phase 6)
+## 11. Launch smoke matrix
 
-Run on the **production** web URL after export/deploy:
+Run on the **production** web URL after export/deploy. Apply migrations **1–29** before traffic.
 
 | Area | Check |
 |------|--------|
-| Ops | Migrations through step 8 applied (Phase 7 RPCs for production traffic) |
-| Onboarding | Admin invite → doctor claim → Schedule: add weekly sessions |
-| Patient book | Doctor → session (places left) → details → Book; “You’re booked” shows the session and arrival note |
-| Sessions | Fill a session to its limit → it disappears for patients; cancel a booked session → patients get “visit cancelled” |
-| Lifecycle | Mark complete → patient Past |
+| Ops | `npm run db:status` shows steps 1–29 applied, including `doctor_directory` and the in-clinic constraint |
+| Onboarding | Admin **Roster → Invite** → doctor **Profile → claim** → Schedule: add weekly sessions |
+| Patient book | Doctor → session (places left) → details → Book; “You’re booked” shows the session and arrival note; My Visits shows **confirmed** |
+| Sessions | Fill a session to its limit → it disappears for patients (waitlist if enabled); cancel a booked session → patients get “visit cancelled” |
+| Queue | Check-in with the reception code → queue number; doctor **Call next** → “it’s your turn” |
+| Lifecycle | Mark seen → patient Past; no-show recorded when housekeeping runs |
 | Account | Forgot password; admin deactivate |
 | UX spot-check | Add dependent “Book now” vs “Add only”; change session from My Visits |
 | Quality | `npm run typecheck` and `npm run lint` clean; `npm run export:web` succeeds |
-| Notifications | Opt-in on Profile → book / confirm / cancel → rows in `notification_deliveries` (`sent` or `skipped`) |
+| Notifications | Opt-in on Profile → book (`visit_booked`) / cancel / queue events → rows in `notification_deliveries` (`sent` or `skipped`) |
 
 ---
 
@@ -394,11 +411,11 @@ Manual run: `curl -X POST https://<ref>.supabase.co/functions/v1/dispatch-notifi
 
 ### Manual notification smoke
 
-1. Patient and doctor each opt in to email (and SMS if phone set) on Profile.
-2. Patient books → doctor receives pending rows; patient receives booking received rows.
-3. Doctor confirms → patient `visit_confirmed` deliveries.
-4. Check **Table Editor → `notification_deliveries`** for `sent` / `skipped` / `failed`.
-5. Cancel or reschedule → both parties get appropriate `event_type`s.
+1. Patient opts in to email (and SMS if a phone is set) on Profile.
+2. Patient books a session → a `visit_booked` row for the patient (confirmed immediately; doctors are not messaged per booking).
+3. Check **Table Editor → `notification_deliveries`** for `sent` / `skipped` / `failed`.
+4. Cancel the visit, or move it to another session → `visit_cancelled` / `visit_rescheduled`.
+5. On the day: check in, then **Call next** → `queue_called` (and `queue_next` for the person now first in line).
 
 ---
 
@@ -488,8 +505,8 @@ You can't give EAS Build a Dockerfile; it uses Expo's build images (selectable w
 - **Website:** expo.dev → Hosting → Deployments → promote an earlier deployment to production.
 - **Native build:** submit the previous build, or ship a fix through the normal flow.
 
-## Phase 0 acceptance (from deployment plan)
+## Pilot acceptance
 
-> New engineer follows RUNBOOK and completes **one booking on web**.
+> A new engineer follows this runbook and completes **one confirmed booking on web** (§6).
 
-When that passes, Phase 0 is done. Full pilot checklist: [DEPLOYMENT_PLAN.md](../DEPLOYMENT_PLAN.md) verification matrix.
+That is the pilot bar. Feature list: [README.md](../README.md). Do not use [DEPLOYMENT_PLAN.md](../DEPLOYMENT_PLAN.md) as a checklist.

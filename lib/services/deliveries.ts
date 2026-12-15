@@ -1,3 +1,4 @@
+import { assertAdminOrThrow } from "@/lib/services/admin-guard";
 import { supabase } from "@/lib/supabase";
 
 import { updateTitle, type UpdateChannel } from "@/lib/services/updates";
@@ -42,6 +43,7 @@ export function describeDelivery(delivery: Pick<FailedDelivery, "eventType" | "c
 export const deliveriesService = {
   /** Admin: most recent failed deliveries (RLS: admins read all). */
   async listFailed(limit = 50): Promise<FailedDelivery[]> {
+    await assertAdminOrThrow((message) => new DeliveryError(message));
     const { data, error } = await supabase
       .from("notification_deliveries")
       .select("id, event_type, channel, error, attempts, created_at, recipient:profiles(full_name)")
@@ -68,6 +70,7 @@ export const deliveriesService = {
 
   /** Admin: queue a failed delivery to be sent again by the retry sweep. */
   async retry(deliveryId: string): Promise<void> {
+    await assertAdminOrThrow((message) => new DeliveryError(message));
     const { data, error } = await supabase.rpc("retry_notification_delivery", {
       p_delivery_id: deliveryId,
     });
