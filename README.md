@@ -22,9 +22,9 @@ Pilot deployment steps, migration order, and smoke tests live in **[docs/RUNBOOK
 
 ## Prerequisites
 
-- Node.js 18+ and npm
+- Node.js 22.13+, 24.3+, or 26+ and npm (odd-numbered Node releases are not supported by SDK 58)
 - A Supabase project (URL + anon key)
-- SQL Editor access to run migrations in order (see RUNBOOK)
+- Database access for migrations (see RUNBOOK §2)
 
 ## Environment
 
@@ -40,7 +40,7 @@ Restart the dev server after changing env vars. Never commit `.env`.
 
 ## Database setup
 
-All schema lives in `supabase/migrations/` and runs in filename order. Either `supabase link --project-ref <ref> && supabase db push`, or paste each file into the SQL Editor in order. See [docs/RUNBOOK.md](docs/RUNBOOK.md) §2 (including §2a for databases created before the migration cleanup).
+There is no `supabase/schema.sql`. Schema lives in `supabase/migrations/` and runs in filename order. Preferred path: copy `.env.migrate.example` to `.env.migrate`, then `npm run db:status`, `npm run db:plan`, and `npm run db:push` (see [docs/RUNBOOK.md](docs/RUNBOOK.md) §2, including §2a if the database was created by pasting SQL).
 
 Test the chain locally with `bash supabase/tests/run.sh` (needs Docker).
 
@@ -48,7 +48,7 @@ Optional commented seed templates: `supabase/seed_pilot.sql`.
 
 Transactional notifications (opt-in email, SMS, native push) require the Edge Function and webhook described in [docs/RUNBOOK.md](docs/RUNBOOK.md) §12.
 
-**Roles:** Sign-up creates a **patient** profile. The first **admin** (and doctors until in-app invites ship in Phase 1) are promoted via Supabase—see RUNBOOK.
+**Roles:** Sign-up creates a **patient** profile. Promote the first **admin** in Supabase (RUNBOOK §3). Doctors join from **Admin → Roster → Invite**, then **Profile → claim** on the doctor's account (RUNBOOK §4). SQL promotion is break-glass only.
 
 ## Run locally
 
@@ -69,6 +69,7 @@ npm run android
 ```bash
 npm run typecheck
 npm run lint
+npm test
 ```
 
 ## Web production export
@@ -95,4 +96,4 @@ Original product build sequence (historical, pre-sessions): `PLAN.md`.
 
 ## Deployment
 
-CI (GitHub Actions) checks every PR. EAS Workflows (`.eas/workflows/`) handle PR previews, production OTA updates or builds, the website on Expo Hosting, and manual store submission. Builds read EAS environment variables, not `.env`. Setup and one-time steps: [docs/RUNBOOK.md](docs/RUNBOOK.md) §13.
+CI (GitHub Actions) checks every PR. EAS Workflows (`.eas/workflows/`) handle PR previews, production Android OTA updates or builds, the website on Expo Hosting, and manual Play submission. **iOS builds are paused**; the iOS config in `app.json` is unused by those workflows. Builds read EAS environment variables, not `.env`. Setup and one-time steps: [docs/RUNBOOK.md](docs/RUNBOOK.md) §13.

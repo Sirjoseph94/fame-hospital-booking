@@ -1,6 +1,7 @@
 // Appointments: booking into sessions, moving, cancelling, and doctor actions.
 
 import { doctorProxyTag } from "@/lib/doctor-agenda-helpers";
+import { assertAdminOrThrow } from "@/lib/services/admin-guard";
 import { supabase } from "@/lib/supabase";
 import type { Beneficiary, PatientSummary } from "@/types/scheduling";
 
@@ -348,6 +349,9 @@ export const appointmentsMethods: Pick<
     consumeFailure("NETWORK_ERROR");
 
     try {
+      await assertAdminOrThrow(
+        (message) => new SchedulingError("FORBIDDEN", message),
+      );
       let query = supabase
         .from("appointments")
         .select(`${APPOINTMENT_SELECT}, doctor:doctors(profile:profiles(full_name))`);

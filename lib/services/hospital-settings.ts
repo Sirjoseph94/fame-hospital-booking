@@ -1,3 +1,4 @@
+import { assertAdminOrThrow } from "@/lib/services/admin-guard";
 import { supabase } from "@/lib/supabase";
 
 export interface HospitalSettings {
@@ -114,6 +115,7 @@ export const hospitalSettingsService = {
 
   /** Admin only (RLS). The database rejects names that aren't real IANA zones. */
   async updateTimeZone(timeZone: string): Promise<HospitalSettings> {
+    await assertAdminOrThrow((message) => new SettingsError(message));
     const zone = timeZone.trim();
     const { data, error } = await supabase
       .from("hospital_settings")
@@ -136,6 +138,7 @@ export const hospitalSettingsService = {
 
   /** Admin only (RLS). */
   async update(settings: EditableSettings): Promise<HospitalSettings> {
+    await assertAdminOrThrow((message) => new SettingsError(message));
     const invalid = validateSettings(settings);
     if (invalid) {
       throw new SettingsError(invalid);
@@ -170,6 +173,7 @@ export const hospitalSettingsService = {
 
   /** Admin only: the code behind the reception QR poster. */
   async getCheckInCode(): Promise<CheckInCode> {
+    await assertAdminOrThrow((message) => new SettingsError(message));
     const { data, error } = await supabase
       .from("check_in_secret")
       .select("code, rotated_at")
@@ -186,6 +190,7 @@ export const hospitalSettingsService = {
 
   /** Admin only: issues a new code (the old poster stops working). */
   async rotateCheckInCode(): Promise<CheckInCode> {
+    await assertAdminOrThrow((message) => new SettingsError(message));
     const { data, error } = await supabase.rpc("rotate_check_in_code");
     if (error) {
       throw new SettingsError(error.message || "Could not issue a new code.");

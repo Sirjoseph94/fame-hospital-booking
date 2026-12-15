@@ -5,7 +5,6 @@ import type {
   AppointmentDbStatus,
   AppointmentSource,
   AppointmentStatus,
-  AppointmentType,
   Beneficiary,
   BeneficiaryRelationship,
   ClinicSession,
@@ -88,7 +87,7 @@ export interface AppointmentRow {
   session_id: string | null;
   appointment_date: string;
   start_time: string;
-  appointment_type: AppointmentType;
+  appointment_type: string;
   status: string;
   room: string | null;
   video_url: string | null;
@@ -277,7 +276,7 @@ export function mapAppointment(row: AppointmentRow): Appointment {
       session?.status === "cancelled"
         ? { reason: session.cancel_reason?.trim() || undefined }
         : undefined,
-    type: row.appointment_type,
+    type: "in-clinic",
     status: mapDbAppointmentStatus(row.status),
     dbStatus: mapDbStatus(row.status),
     startsAt,

@@ -56,9 +56,7 @@ function formatWhen(ctx: AppointmentContext): string {
   return `${ctx.appointmentDate} at ${ctx.startTime.slice(0, 5)}`;
 }
 
-function typeLabel(type: string): string {
-  if (type === "telehealth") return "Telehealth";
-  if (type === "home-visit") return "Home visit";
+function typeLabel(): string {
   return "In clinic";
 }
 
@@ -79,17 +77,10 @@ export function buildPushContent(
         body: `Your visit with ${drName(ctx)} on ${when} is awaiting confirmation.`,
       };
     case "visit_confirmed": {
-      let extra = "";
-      if (ctx.appointmentType === "telehealth" && ctx.videoUrl) {
-        extra = " Video link is in the app.";
-      } else if (ctx.appointmentType === "in-clinic" && ctx.room) {
-        extra = ` Room: ${ctx.room}.`;
-      } else if (ctx.appointmentType === "home-visit" && ctx.address) {
-        extra = ` Address on file.`;
-      }
+      const extra = ctx.room ? ` Room: ${ctx.room}.` : "";
       return {
         title: "Visit confirmed",
-        body: `${drName(ctx)} confirmed your ${typeLabel(ctx.appointmentType).toLowerCase()} visit on ${when}.${extra}`,
+        body: `${drName(ctx)} confirmed your in-clinic visit on ${when}.${extra}`,
       };
     }
     case "visit_cancelled":
@@ -177,16 +168,6 @@ function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-/** Only https links are rendered as anchors; anything else is shown as text. */
-function safeHttpsUrl(value: string): string | null {
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" ? url.toString() : null;
-  } catch {
-    return null;
-  }
-}
-
 export function buildEmailContent(
   eventType: NotificationEventType,
   ctx: AppointmentContext,
@@ -194,21 +175,11 @@ export function buildEmailContent(
   const push = buildPushContent(eventType, ctx);
   const hospital = hospitalNameOf(ctx);
   const subject = `${hospital} — ${push.title}`;
-  const text = `${push.body}\n\nVisit type: ${typeLabel(ctx.appointmentType)}\nWhen: ${formatWhen(ctx)}\nDoctor: ${ctx.doctorName}\nPatient: ${ctx.patientName}`;
+  const text = `${push.body}\n\nVisit type: ${typeLabel()}\nWhen: ${formatWhen(ctx)}\nDoctor: ${ctx.doctorName}\nPatient: ${ctx.patientName}`;
 
-  let details = "";
-  if (ctx.appointmentType === "telehealth" && ctx.videoUrl) {
-    const href = safeHttpsUrl(ctx.videoUrl);
-    details = href
-      ? `<p>Video link: <a href="${escapeHtml(href)}">${escapeHtml(href)}</a></p>`
-      : `<p>Video link: open the ${escapeHtml(hospital)} app.</p>`;
-  } else if (ctx.appointmentType === "in-clinic" && ctx.room) {
-    details = `<p>Room: ${escapeHtml(ctx.room)}</p>`;
-  } else if (ctx.appointmentType === "home-visit" && ctx.address) {
-    details = `<p>Address: ${escapeHtml(ctx.address)}</p>`;
-  }
+  const details = ctx.room ? `<p>Room: ${escapeHtml(ctx.room)}</p>` : "";
 
-  const html = `<p>${escapeHtml(push.body)}</p><p><strong>When:</strong> ${escapeHtml(formatWhen(ctx))}</p><p><strong>Type:</strong> ${escapeHtml(typeLabel(ctx.appointmentType))}</p>${details}<p>Open the ${escapeHtml(hospital)} app for details.</p>`;
+  const html = `<p>${escapeHtml(push.body)}</p><p><strong>When:</strong> ${escapeHtml(formatWhen(ctx))}</p><p><strong>Type:</strong> ${escapeHtml(typeLabel())}</p>${details}<p>Open the ${escapeHtml(hospital)} app for details.</p>`;
 
   return { subject, text, html };
 }

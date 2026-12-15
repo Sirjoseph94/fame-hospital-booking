@@ -1,4 +1,5 @@
 import { DEFAULT_HOSPITAL_INFO, type HospitalInfo } from "@/lib/hospital-info";
+import { assertAdminOrThrow } from "@/lib/services/admin-guard";
 import { supabase } from "@/lib/supabase";
 
 interface HospitalInfoRow {
@@ -64,6 +65,7 @@ export const hospitalInfoService = {
 
   /** Admin only (RLS). */
   async update(info: Omit<HospitalInfo, "updatedAt">): Promise<HospitalInfo> {
+    await assertAdminOrThrow((message) => new HospitalInfoError(message));
     const { data, error } = await supabase
       .from("hospital_info")
       .update({

@@ -102,11 +102,18 @@ export const profileService = {
       throw new Error(error?.message ?? "Profile could not be saved.");
     }
 
-    await supabase
+    const { error: beneficiaryError } = await supabase
       .from("beneficiaries")
       .update({ display_name: input.fullName.trim() })
       .eq("account_holder_id", userId)
       .eq("relationship", "self");
+
+    if (beneficiaryError) {
+      throw new Error(
+        beneficiaryError.message ||
+          "Your profile was saved, but the name on your booking record could not be updated. Try again.",
+      );
+    }
 
     const email = await authEmail();
     return mapPatient(data as ProfileRow, email);

@@ -39,6 +39,39 @@ async function fetchNextSessionByDoctor(): Promise<Map<string, NextOpenSession>>
   );
 }
 
+/**
+ * Patients can't read other people's profiles, so the embedded profile comes
+ * back empty for them. Fill in the name and account state from the
+ * doctor_directory view, which publishes only those two fields.
+ */
+async function fillDoctorNames(rows: DoctorRow[]): Promise<DoctorRow[]> {
+  const hasProfile = (row: DoctorRow) =>
+    Array.isArray(row.profile) ? row.profile.length > 0 : row.profile != null;
+  const missing = rows.filter((row) => !hasProfile(row)).map((row) => row.id);
+  if (missing.length === 0) {
+    return rows;
+  }
+
+  const { data, error } = await supabase
+    .from("doctor_directory")
+    .select("id, full_name, is_active")
+    .in("id", missing);
+  if (error) {
+    // e.g. the view's migration isn't applied yet: show "Doctor" rather than
+    // failing the whole doctor list.
+    return rows;
+  }
+
+  const byId = new Map(
+    ((data ?? []) as { id: string; full_name: string; is_active: boolean }[]).map(
+      (row) => [row.id, { full_name: row.full_name, is_active: row.is_active }],
+    ),
+  );
+  return rows.map((row) =>
+    hasProfile(row) ? row : { ...row, profile: byId.get(row.id) ?? null },
+  );
+}
+
 export const doctorsMethods: Pick<
   SchedulingService,
   | "listDoctors"
@@ -55,7 +88,7 @@ export const doctorsMethods: Pick<
       const { data, error } = await supabase
         .from("doctors")
         .select(
-          "id, specialty, department, bio, years_experience, is_accepting_bookings, is_active, profile:profiles(full_name)",
+          "id, specialty, department, bio, years_experience, is_accepting_bookings, is_active, profile:profiles(full_name, is_active)",
         )
         .eq("is_active", true);
 
@@ -63,8 +96,10 @@ export const doctorsMethods: Pick<
         asNetworkError(error);
       }
 
-      const doctors = (data ?? []) as DoctorRow[];
-      const nextByDoctor = await fetchNextSessionByDoctor();
+      const [doctors, nextByDoctor] = await Promise.all([
+        fillDoctorNames((data ?? []) as DoctorRow[]),
+        fetchNextSessionByDoctor(),
+      ]);
 
       return doctors.map((row) =>
         mapDoctor(row, nextByDoctor.get(row.id) ?? null),
@@ -95,7 +130,8 @@ export const doctorsMethods: Pick<
       if (!data) {
         throw new SchedulingError("INVALID_REQUEST", "Doctor not found.");
       }
-      return mapDoctorDetail(data as DoctorRow);
+      const [row] = await fillDoctorNames([data as DoctorRow]);
+      return mapDoctorDetail(row);
     } catch (error) {
       if (error instanceof SchedulingError) {
         throw error;

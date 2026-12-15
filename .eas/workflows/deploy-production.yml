@@ -1,9 +1,13 @@
 # Production release on every push to main.
 #
+# Shipping is Android + web for now. iOS config stays in app.json; these
+# jobs do not build, update, or submit iOS.
+#
 # Native code unchanged (fingerprint matches an existing production build)
-#   -> publish an over-the-air update to the "production" channel.
+#   -> publish an over-the-air update to the "production" channel (Android).
 # Native code changed (no matching build)
-#   -> make new production store builds (submit them with submit-production.yml).
+#   -> make a new production Android store build (submit it with
+#      submit-production.yml).
 # The website is always deployed to Expo Hosting production.
 #
 # Merge to main only through PRs that passed GitHub Actions CI (branch protection).
@@ -33,15 +37,6 @@ jobs:
       profile: production
       platform: android
 
-  get_ios_build:
-    name: Find matching iOS build
-    needs: [fingerprint]
-    type: get-build
-    params:
-      fingerprint_hash: ${{ needs.fingerprint.outputs.ios_fingerprint_hash }}
-      profile: production
-      platform: ios
-
   build_android:
     name: Build Android (native changes)
     needs: [get_android_build]
@@ -49,15 +44,6 @@ jobs:
     type: build
     params:
       platform: android
-      profile: production
-
-  build_ios:
-    name: Build iOS (native changes)
-    needs: [get_ios_build]
-    if: ${{ !needs.get_ios_build.outputs.build_id }}
-    type: build
-    params:
-      platform: ios
       profile: production
 
   update_android:
@@ -69,17 +55,6 @@ jobs:
     params:
       channel: production
       platform: android
-      message: ${{ github.commit_message }}
-
-  update_ios:
-    name: OTA update iOS
-    needs: [get_ios_build]
-    if: ${{ needs.get_ios_build.outputs.build_id }}
-    type: update
-    environment: production
-    params:
-      channel: production
-      platform: ios
       message: ${{ github.commit_message }}
 
   deploy_web:

@@ -4,17 +4,19 @@ import { Stack, type ErrorBoundaryProps } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { Pressable, Text, View } from "react-native";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { ObserveRoot, useObserve } from "expo-observe";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import {
   SafeAreaInsetsContext,
   SafeAreaProvider,
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
-import type { PropsWithChildren } from "react";
+import { useEffect, type PropsWithChildren } from "react";
 
 import { AuthBootstrap } from "@/components/auth-bootstrap";
 import { OfflineBanner } from "@/components/offline-banner";
 import { queryClient } from "@/lib/query/client";
+import { useSessionStore } from "@/lib/stores/session";
 
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   return (
@@ -62,12 +64,30 @@ function SafeAreaFrame({ children }: PropsWithChildren) {
   );
 }
 
-export default function RootLayout() {
+/**
+ * EAS Observe: tells Observe the app is usable (time to interactive) once the
+ * stored sign-in has been checked, which is what holds up the first screen.
+ */
+function ObserveInteractive() {
+  const authReady = useSessionStore((state) => state.authReady);
+  const { markInteractive } = useObserve();
+
+  useEffect(() => {
+    if (authReady) {
+      markInteractive();
+    }
+  }, [authReady, markInteractive]);
+
+  return null;
+}
+
+function RootLayout() {
   return (
     <QueryClientProvider client={queryClient}>
       <GestureHandlerRootView className="flex-1">
         <SafeAreaProvider>
           <AuthBootstrap>
+            <ObserveInteractive />
             <StatusBar style="dark" />
             <SafeAreaFrame>
               <OfflineBanner />
@@ -90,3 +110,6 @@ export default function RootLayout() {
     </QueryClientProvider>
   );
 }
+
+// Measures time to first render for EAS Observe.
+export default ObserveRoot.wrap(RootLayout);

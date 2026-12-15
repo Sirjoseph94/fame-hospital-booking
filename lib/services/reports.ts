@@ -1,3 +1,4 @@
+import { assertAdminOrThrow } from "@/lib/services/admin-guard";
 import { supabase } from "@/lib/supabase";
 
 export interface ReportCounts {
@@ -75,6 +76,7 @@ export function mapReport(payload: Json): VisitReport {
 export const reportsService = {
   /** Admin only: attendance, no-shows and waiting times for a date range. */
   async visitReport(fromYmd: string, toYmd: string): Promise<VisitReport> {
+    await assertAdminOrThrow((message) => new ReportError(message));
     const { data, error } = await supabase.rpc("visit_report", { p_from: fromYmd, p_to: toYmd });
     if (error) {
       throw new ReportError(error.message || "Could not load the report.");
