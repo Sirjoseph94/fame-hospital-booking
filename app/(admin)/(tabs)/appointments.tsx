@@ -206,7 +206,8 @@ export default function AdminAppointmentsScreen() {
                   {appointment.status === "upcoming" &&
                   new Date(appointment.endsAt).getTime() > now ? (
                     <View className="flex-row flex-wrap gap-2 border-t border-surface-muted pt-3">
-                      {appointment.sessionId ? (
+                      {/* Once checked in the visit is in the queue; the server refuses moves. */}
+                      {appointment.sessionId && !appointment.checkedInAt ? (
                         <Pressable
                           accessibilityLabel={`Change session for ${appointment.beneficiaryName}`}
                           accessibilityRole="button"

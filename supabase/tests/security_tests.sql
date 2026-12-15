@@ -1072,4 +1072,34 @@ select t.ok(
   'signed-out visitors read no profiles, visits, family records, doctors or deliveries');
 reset role;
 
+-- =================================================================== doctor directory
+-- Patients see doctors' names (not the rest of their profiles) and nobody else's.
+select set_config('t.doc_name', (select full_name from public.profiles where id = '00000000-0000-0000-0000-0000000000d1'), false);
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a1","email":"p@x.test","role":"authenticated"}', false);
+set role authenticated;
+select t.ok((select full_name from public.doctor_directory where id = '00000000-0000-0000-0000-0000000000d1') = current_setting('t.doc_name'),
+  'patient reads a doctor''s name from doctor_directory');
+select t.ok(not exists (select 1 from public.profiles where id = '00000000-0000-0000-0000-0000000000d1'),
+  'patient still cannot read the doctor''s profile row');
+select t.ok(not exists (select 1 from public.doctor_directory where id in ('00000000-0000-0000-0000-0000000000a2', '00000000-0000-0000-0000-0000000000ad')),
+  'doctor_directory lists doctors only, not patients or admins');
+select t.ok((select array_agg(column_name::text order by ordinal_position) from information_schema.columns
+             where table_schema = 'public' and table_name = 'doctor_directory') = array['id', 'full_name', 'is_active'],
+  'doctor_directory exposes only id, name and account state');
+reset role;
+update public.profiles set is_active = false where id = '00000000-0000-0000-0000-0000000000a1';
+set role authenticated;
+select t.ok((select count(*) from public.doctor_directory) = 0, 'a deactivated account reads no doctor names');
+reset role;
+update public.profiles set is_active = true where id = '00000000-0000-0000-0000-0000000000a1';
+select set_config('request.jwt.claims', '', false);
+set role anon;
+do $$ begin
+  begin
+    perform 1 from public.doctor_directory;
+    raise exception 'FAIL: anon read doctor_directory';
+  exception when insufficient_privilege then raise notice 'PASS: signed-out visitors cannot read doctor_directory'; end;
+end $$;
+reset role;
+
 \echo ALL TESTS PASSED

@@ -69,7 +69,8 @@
           "recordAudioAndroid": false
         }
       ],
-      "./plugins/with-optional-camera"
+      "./plugins/with-optional-camera",
+      "expo-observe"
     ],
     "experiments": {
       "typedRoutes": true

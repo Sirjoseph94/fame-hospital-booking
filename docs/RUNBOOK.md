@@ -74,6 +74,7 @@ The target is `SUPABASE_DB_URL` from your shell or `.env.migrate` (gitignored). 
 | 25 | [`20261129000200_reminders_and_waitlist.sql`](../supabase/migrations/20261129000200_reminders_and_waitlist.sql) | Reminders (evening before, morning of), automatic no-shows and waitlist expiry via `run_visit_housekeeping()` every 10 min (**needs pg_cron**, see §6b); `session_waitlist` with automatic booking when a place frees up; availability views gain `waitlist_count` / `in_booking_window` |
 | 26 | [`20261129000300_visit_reports.sql`](../supabase/migrations/20261129000300_visit_reports.sql) | `visit_report(from, to)`: attendance, no-show rate and waiting times for admins (**Reports**) |
 | 27 | [`20261129000400_query_performance.sql`](../supabase/migrations/20261129000400_query_performance.sql) | **Performance only, same results.** RLS policies check the caller once per query instead of once per row (doctor-only checks run only for doctors); indexes for the admin visit list, patient search (`pg_trgm`, installed into `extensions`), the updates feed and foreign-key deletes; availability views read the hospital clock once. Builds indexes with a brief write lock, so run it at a quiet time on a large database |
+| 28 | [`20261129000500_doctor_directory.sql`](../supabase/migrations/20261129000500_doctor_directory.sql) | `doctor_directory` view: doctors' names and account state for signed-in users. **Fixes patients seeing "Doctor" instead of the doctor's name** (profiles RLS hides other people's rows). The app falls back to "Doctor" until this is applied |
 
 ### 2a. Existing databases (set up through the SQL Editor)
 
@@ -151,7 +152,7 @@ values ('DOCTOR_USER_UUID', 'General Practice', 'Pilot doctor', 0, 5, true)
 on conflict (id) do nothing;
 ```
 
-3. Sign in as that user and open **Schedule** to add clinic sessions (one-off or weekly), or have an admin do it from **Roster → Schedule**.
+3. Sign in as that user and open **Schedule** to add clinic sessions (one-off or weekly), or have an admin do it from **Roster → Details & schedule**.
 
 ### 4b. Invite row + RPC (database only)
 
@@ -278,7 +279,7 @@ History: steps 8 and 10 introduced slot-hold RPCs (`hold_slot_if_available`, `bo
 | “Invalid API key” / network errors | `.env` URL and anon key; restart dev server |
 | Login works but wrong screens | `profiles.role`; sign out/in; `is_active = true` |
 | No doctors in picker | `doctors` row exists, `is_active`, `is_accepting_bookings` |
-| No sessions | Doctor **Schedule** tab (or admin **Roster → Schedule**); session `status = 'scheduled'`, not ended, places left. Wrong “ended” cut-off → check `hospital_settings.time_zone` (§6a) |
+| No sessions | Doctor **Schedule** tab (or admin **Roster → Details & schedule**); session `status = 'scheduled'`, not ended, places left. Wrong “ended” cut-off → check `hospital_settings.time_zone` (§6a) |
 | RLS errors in console | Migrations 1–4 applied; user authenticated |
 
 ---
