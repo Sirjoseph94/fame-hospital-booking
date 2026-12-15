@@ -434,10 +434,12 @@ Two systems, two jobs:
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `pr-preview.yml` | PR opened / updated | Web preview at `…--pr-<n>.expo.app`, OTA update on branch `pr-<n>`, PR comment with links/QR |
-| `deploy-production.yml` | push to `main` | Fingerprints native code. **Unchanged** → OTA update to the `production` channel. **Changed** → new production store builds. Always deploys the website to production |
-| `preview-builds.yml` | manual | Internal-distribution builds for testers (`preview` channel) |
-| `submit-production.yml` | manual | Submits the latest production builds: TestFlight, and the Play **internal** track as a **draft** |
+| `pr-preview.yml` | PR opened / updated | Web preview at `…--pr-<n>.expo.app`, Android OTA update on branch `pr-<n>`, PR comment with links/QR |
+| `deploy-production.yml` | push to `main` | Fingerprints native code. **Unchanged** → Android OTA update to the `production` channel. **Changed** → new production Android build. Always deploys the website to production |
+| `preview-builds.yml` | manual | Internal-distribution **Android** build for testers (`preview` channel) |
+| `submit-production.yml` | manual | Submits the latest production Android build to the Play **internal** track as a **draft** |
+
+**iOS is not built or submitted for now.** `app.json` still has the iOS bundle id so it can be turned back on later. Do not run `eas build -p ios` or configure Apple credentials until that changes.
 
 Run a manual workflow from **expo.dev → project → Workflows**, or:
 `npx eas-cli workflow:run .eas/workflows/preview-builds.yml`
@@ -473,14 +475,9 @@ Server secrets (`NOTIFICATION_WEBHOOK_SECRET`, Resend, Twilio) are **Supabase Ed
 ### One-time setup (account owner)
 
 1. **Connect GitHub to EAS:** expo.dev → `@lazpet/fame-hospital-bookings` → **Project settings → GitHub** → install the Expo GitHub app on `Sirjoseph94/fame-hospital-booking`. Without it, the push/PR triggers and PR comments won't fire.
-2. **Signing credentials**, needed before any workflow build:
-   - Android: `npx eas-cli credentials:configure-build -p android -e production` (lets EAS generate and store the upload keystore). Repeat with `-e preview` for preview builds.
-   - iOS: `npx eas-cli credentials:configure-build -p ios -e production` (signs in to your Apple Developer account and creates the certificate and provisioning profile). Repeat with `-e preview`. Ad hoc builds also need test devices registered: `npx eas-cli device:create`.
+2. **Android signing credentials**, needed before any workflow build: `npx eas-cli credentials:configure-build -p android -e production` (lets EAS generate and store the upload keystore). Repeat with `-e preview` for preview builds. Skip iOS credentials for now.
 3. **First web deploy** (claims the hosting subdomain): `npx expo export -p web && npx eas-cli deploy`. Workflows can deploy after that.
-4. **Store submission** (before using `submit-production.yml`):
-   - iOS: create the app in App Store Connect (bundle ID `org.famehmrc.booking`), then add an App Store Connect API key: `npx eas-cli credentials -p ios` → App Store Connect API Key.
-   - Android: create the app in Google Play Console. **Upload the first AAB manually** (Google requires it). Then add a Google service account key: `npx eas-cli credentials -p android` → Google Service Account.
-   - **Account deletion** (both stores require it): in-app it is Profile → Delete account. For Play Console → App content → Data safety → "Delete account URL", and App Store Connect review notes, use `https://<your-web-domain>/delete-account` (public page with the steps). Doctor/admin accounts are closed by an admin, not self-service.
+4. **Play submission** (before using `submit-production.yml`): create the app in Google Play Console. **Upload the first AAB manually** (Google requires it). Then add a Google service account key: `npx eas-cli credentials -p android` → Google Service Account. **Account deletion:** in-app it is Profile → Delete account. For Play Console → App content → Data safety → "Delete account URL", use `https://<your-web-domain>/delete-account` (public page with the steps). Doctor/admin accounts are closed by an admin, not self-service.
 5. **Protect `main` on GitHub** so merges require the CI checks (`check`, `migrations`, `edge-functions`). `deploy-production.yml` deploys whatever lands on `main`.
 
 ### Database and Edge Functions are not deployed by CI
@@ -489,7 +486,7 @@ Migrations (§2, `npm run db:push`) and the Edge Function (§12) are deployed by
 
 ### Dependencies and the lockfile (EAS runs on Linux)
 
-EAS Android builds and web deploys run on **Linux x64**, and iOS builds on macOS. Several packages ship a native binary per platform (lightningcss for NativeWind, Expo's noxcturnal, @parcel/watcher, the ESLint resolver), so `package-lock.json` must list **every** platform's binary. npm 10 silently drops other platforms' binaries when you `npm install <pkg>` with `node_modules` present. Your Mac keeps working, and EAS fails with errors like `Cannot find module '../lightningcss.linux-x64-gnu.node'`.
+EAS Android builds and web deploys run on **Linux x64** (iOS builds, which are paused, would run on macOS). Several packages ship a native binary per platform (lightningcss for NativeWind, Expo's noxcturnal, @parcel/watcher, the ESLint resolver), so `package-lock.json` must list **every** platform's binary. npm 10 silently drops other platforms' binaries when you `npm install <pkg>` with `node_modules` present. Your Mac keeps working, and EAS fails with errors like `Cannot find module '../lightningcss.linux-x64-gnu.node'`.
 
 | Command | When |
 |---|---|

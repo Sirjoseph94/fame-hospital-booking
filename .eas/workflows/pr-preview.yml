@@ -1,7 +1,8 @@
 # Preview every pull request:
 # - website preview on Expo Hosting (preview environment)
-# - OTA update on a branch named after the PR, openable from a development build
-# - a PR comment with the preview URL and update QR codes
+# - Android OTA update on a branch named after the PR, openable from a
+#   development build (iOS updates are paused)
+# - a PR comment with the preview URL and update QR code
 #
 # Native changes in a PR aren't covered by an update; use preview-builds.yml.
 
@@ -31,6 +32,7 @@ jobs:
     environment: preview
     params:
       branch: pr-${{ github.event.pull_request.number }}
+      platform: android
       message: ${{ github.event.pull_request.title }}
 
   comment:

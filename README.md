@@ -96,4 +96,4 @@ Original product build sequence (historical, pre-sessions): `PLAN.md`.
 
 ## Deployment
 
-CI (GitHub Actions) checks every PR. EAS Workflows (`.eas/workflows/`) handle PR previews, production OTA updates or builds, the website on Expo Hosting, and manual store submission. Builds read EAS environment variables, not `.env`. Setup and one-time steps: [docs/RUNBOOK.md](docs/RUNBOOK.md) §13.
+CI (GitHub Actions) checks every PR. EAS Workflows (`.eas/workflows/`) handle PR previews, production Android OTA updates or builds, the website on Expo Hosting, and manual Play submission. **iOS builds are paused**; the iOS config in `app.json` is unused by those workflows. Builds read EAS environment variables, not `.env`. Setup and one-time steps: [docs/RUNBOOK.md](docs/RUNBOOK.md) §13.
