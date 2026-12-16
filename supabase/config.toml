@@ -18,3 +18,7 @@ enabled = false
 [functions.dispatch-notifications]
 # Invoked by the Database Webhook with an x-webhook-secret header, not a user JWT.
 verify_jwt = false
+
+[functions.admin-users]
+# Called by signed-in admins from the app; the function also checks the role.
+verify_jwt = true

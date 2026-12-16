@@ -7,6 +7,7 @@ import {
   History,
   Hospital,
   Settings,
+  UserCog,
   UsersRound,
 } from "lucide-react-native";
 
@@ -17,6 +18,7 @@ const links = [
   { href: "/appointments", label: "Appointments", Icon: CalendarRange },
   { href: "/capacity", label: "Clinics", Icon: Hospital },
   { href: "/patients", label: "Patients", Icon: Contact },
+  { href: "/users", label: "Users", Icon: UserCog },
   { href: "/reports", label: "Reports", Icon: ChartColumn },
   { href: "/activity", label: "Activity", Icon: History },
   { href: "/settings", label: "Settings", Icon: Settings },

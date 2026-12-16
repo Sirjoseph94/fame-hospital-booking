@@ -79,3 +79,6 @@ jobs:
       - name: Typecheck Edge Functions
         working-directory: supabase/functions/dispatch-notifications
         run: deno check --frozen index.ts
+      - name: Typecheck admin-users
+        working-directory: supabase/functions/admin-users
+        run: deno check --frozen index.ts

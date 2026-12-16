@@ -1,5 +1,10 @@
+import { assertAdminOrThrow } from "@/lib/services/admin-guard";
 import { supabase } from "@/lib/supabase";
 import { defaultInviteExpiryIso } from "@/lib/validation/invites";
+import type { Role } from "@/types/scheduling";
+
+/** Invite codes are for staff; patients sign up themselves. */
+export type InviteRole = Exclude<Role, "patient">;
 
 export type DoctorInviteStatus =
   | "pending"
@@ -14,11 +19,13 @@ export class InviteError extends Error {
   }
 }
 
-export interface DoctorInvite {
+export interface Invite {
   id: string;
   code: string;
   email: string;
-  specialty: string;
+  role: InviteRole;
+  /** Doctor invites only. */
+  specialty: string | null;
   department: string | null;
   bio: string | null;
   consultationFee: number;
@@ -28,9 +35,13 @@ export interface DoctorInvite {
   createdAt: string;
 }
 
-export interface CreateDoctorInviteInput {
+export type DoctorInvite = Invite;
+
+export interface CreateInviteInput {
   email: string;
-  specialty: string;
+  role: InviteRole;
+  /** Required for doctor invites. */
+  specialty?: string;
   department?: string;
   bio?: string;
   consultationFee?: number;
@@ -38,11 +49,21 @@ export interface CreateDoctorInviteInput {
   expiresAt?: string;
 }
 
-interface DoctorInviteRow {
+export type CreateDoctorInviteInput = Omit<CreateInviteInput, "role" | "specialty"> & {
+  specialty: string;
+};
+
+export interface ClaimInviteResult {
+  role: InviteRole;
+  message: string;
+}
+
+interface InviteRow {
   id: string;
   code: string;
   email: string;
-  specialty: string;
+  role: InviteRole | null;
+  specialty: string | null;
   department: string | null;
   bio: string | null;
   consultation_fee: number | null;
@@ -52,6 +73,8 @@ interface DoctorInviteRow {
   created_at: string;
 }
 
+const INVITE_SELECT =
+  "id, code, email, role, specialty, department, bio, consultation_fee, years_experience, status, expires_at, created_at";
 const INVITE_CODE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 const INVITE_CODE_LENGTH = 8;
 const MAX_CODE_ATTEMPTS = 8;
@@ -62,11 +85,12 @@ function asInviteError(error: unknown): never {
   throw new InviteError(message);
 }
 
-function mapInvite(row: DoctorInviteRow): DoctorInvite {
+function mapInvite(row: InviteRow): Invite {
   return {
     id: row.id,
     code: row.code,
     email: row.email,
+    role: row.role ?? "doctor",
     specialty: row.specialty,
     department: row.department,
     bio: row.bio,
@@ -83,7 +107,7 @@ function mapInvite(row: DoctorInviteRow): DoctorInvite {
  * "expired" (the database only marks it when someone tries to claim it).
  */
 export function effectiveInviteStatus(
-  invite: Pick<DoctorInvite, "status" | "expiresAt">,
+  invite: Pick<Invite, "status" | "expiresAt">,
   now: Date = new Date(),
 ): DoctorInviteStatus {
   if (invite.status === "pending" && new Date(invite.expiresAt).getTime() <= now.getTime()) {
@@ -112,21 +136,8 @@ async function getCurrentUserId(): Promise<string> {
   return user.id;
 }
 
-async function assertAdmin(): Promise<string> {
-  const userId = await getCurrentUserId();
-  const { data, error } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", userId)
-    .maybeSingle();
-
-  if (error) {
-    asInviteError(error);
-  }
-  if (data?.role !== "admin") {
-    throw new InviteError("Only administrators can manage doctor invites.");
-  }
-  return userId;
+function assertAdmin(): Promise<string> {
+  return assertAdminOrThrow((message) => new InviteError(message));
 }
 
 function isUniqueViolation(error: { code?: string } | null): boolean {
@@ -134,11 +145,13 @@ function isUniqueViolation(error: { code?: string } | null): boolean {
 }
 
 export const invitesService = {
-  async createDoctorInvite(
-    input: CreateDoctorInviteInput,
-  ): Promise<DoctorInvite> {
+  async createInvite(input: CreateInviteInput): Promise<Invite> {
     const createdBy = await assertAdmin();
     const expiresAt = input.expiresAt ?? defaultInviteExpiryIso(7);
+    const isDoctor = input.role === "doctor";
+    if (isDoctor && !input.specialty?.trim()) {
+      throw new InviteError("Enter a specialty for the doctor.");
+    }
 
     for (let attempt = 0; attempt < MAX_CODE_ATTEMPTS; attempt += 1) {
       const code = generateInviteCode();
@@ -147,22 +160,21 @@ export const invitesService = {
         .insert({
           code,
           email: input.email.trim(),
-          specialty: input.specialty.trim(),
-          department: input.department?.trim() || null,
-          bio: input.bio?.trim() || null,
-          consultation_fee: input.consultationFee ?? 0,
-          years_experience: input.yearsExperience ?? 0,
+          role: input.role,
+          specialty: isDoctor ? input.specialty?.trim() : null,
+          department: isDoctor ? input.department?.trim() || null : null,
+          bio: isDoctor ? input.bio?.trim() || null : null,
+          consultation_fee: isDoctor ? input.consultationFee ?? 0 : 0,
+          years_experience: isDoctor ? input.yearsExperience ?? 0 : 0,
           status: "pending",
           expires_at: expiresAt,
           created_by: createdBy,
         })
-        .select(
-          "id, code, email, specialty, department, bio, consultation_fee, years_experience, status, expires_at, created_at",
-        )
+        .select(INVITE_SELECT)
         .single();
 
       if (!error && data) {
-        return mapInvite(data as DoctorInviteRow);
+        return mapInvite(data as InviteRow);
       }
       if (!isUniqueViolation(error)) {
         asInviteError(error);
@@ -172,15 +184,19 @@ export const invitesService = {
     throw new InviteError("Could not generate a unique invite code. Try again.");
   },
 
-  /** Recent invites of every status, newest first. */
-  async listDoctorInvites(): Promise<DoctorInvite[]> {
+  createDoctorInvite(input: CreateDoctorInviteInput): Promise<Invite> {
+    return invitesService.createInvite({ ...input, role: "doctor" });
+  },
+
+  /** Recent invites of every status and role (or one role), newest first. */
+  async listInvites(role?: InviteRole): Promise<Invite[]> {
     await assertAdmin();
 
-    const { data, error } = await supabase
-      .from("doctor_invites")
-      .select(
-        "id, code, email, specialty, department, bio, consultation_fee, years_experience, status, expires_at, created_at",
-      )
+    let query = supabase.from("doctor_invites").select(INVITE_SELECT);
+    if (role) {
+      query = query.eq("role", role);
+    }
+    const { data, error } = await query
       .order("created_at", { ascending: false })
       .limit(100);
 
@@ -188,7 +204,11 @@ export const invitesService = {
       asInviteError(error);
     }
 
-    return (data ?? []).map((row) => mapInvite(row as DoctorInviteRow));
+    return (data ?? []).map((row) => mapInvite(row as InviteRow));
+  },
+
+  listDoctorInvites(): Promise<Invite[]> {
+    return invitesService.listInvites("doctor");
   },
 
   async revokeDoctorInvite(inviteId: string): Promise<void> {
@@ -210,10 +230,11 @@ export const invitesService = {
     }
   },
 
-  async claimDoctorInvite(code: string): Promise<string> {
+  /** Any staff invite code (doctor or admin); returns the role granted. */
+  async claimInvite(code: string): Promise<ClaimInviteResult> {
     await getCurrentUserId();
 
-    const { data, error } = await supabase.rpc("claim_doctor_invite", {
+    const { data, error } = await supabase.rpc("claim_user_invite", {
       p_code: code.trim(),
     });
 
@@ -221,13 +242,16 @@ export const invitesService = {
       asInviteError(error);
     }
 
-    const payload = data as { success?: boolean; message?: string } | null;
-    if (!payload?.success) {
-      throw new InviteError(
-        payload?.message ?? "Could not activate clinician access.",
-      );
+    const payload = data as
+      | { success?: boolean; message?: string; role?: InviteRole }
+      | null;
+    if (!payload?.success || !payload.role) {
+      throw new InviteError(payload?.message ?? "Could not activate staff access.");
     }
 
-    return payload.message ?? "Doctor profile activated successfully.";
+    return {
+      role: payload.role,
+      message: payload.message ?? "Staff access activated.",
+    };
   },
 };

@@ -87,7 +87,7 @@ async function loadAppointmentContext(
   const { data: appt, error } = await supabase
     .from("appointments")
     .select(
-      "appointment_date, start_time, appointment_type, room, video_url, address, patient_id, doctor_id, queue_number, beneficiary:beneficiaries(display_name), session:clinic_sessions(end_time, room, cancel_reason)",
+      "appointment_date, start_time, appointment_type, room, patient_id, doctor_id, queue_number, beneficiary:beneficiaries(display_name), session:clinic_sessions(end_time, room, cancel_reason)",
     )
     .eq("id", appointmentId)
     .maybeSingle();
@@ -127,8 +127,6 @@ async function loadAppointmentContext(
       "Patient",
     doctorName: byId.get(appt.doctor_id) ?? "Doctor",
     room: appt.room ?? session?.room ?? null,
-    videoUrl: appt.video_url,
-    address: appt.address,
     queueNumber: (appt.queue_number as number | null) ?? null,
   };
 }
