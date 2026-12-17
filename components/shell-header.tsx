@@ -1,10 +1,12 @@
 import { useRef } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { Info, LogOut } from "lucide-react-native";
 import { router } from "expo-router";
 
 import { TimeZoneNotice } from "@/components/time-zone-notice";
 import { BackButton } from "@/components/ui/back-button";
+import { focusRing } from "@/components/ui/focus-ring";
+import { Text } from "@/components/ui/text";
 import { confirmAsync } from "@/lib/confirm";
 import { authService } from "@/lib/services/auth";
 import { notificationsService } from "@/lib/services/notifications";
@@ -16,13 +18,18 @@ interface ShellHeaderProps {
   title: string;
   /** Shows a back chevron (e.g. admin pages opened from "More" on phones). */
   onBack?: () => void;
+  /** Small line above the title (e.g. the hospital name). Defaults to nothing. */
+  overline?: string;
+  /** Line under the title. Defaults to the signed-in person's name. */
+  subtitle?: string | null;
+  /** Patient screens use the large title; staff screens a compact one. */
+  size?: "large" | "compact";
 }
 
-export function ShellHeader({ title, onBack }: ShellHeaderProps) {
-  const displayName = useSessionStore(
-    (state) => state.session?.displayName ?? "",
-  );
+export function ShellHeader({ title, onBack, overline, subtitle, size = "compact" }: ShellHeaderProps) {
+  const displayName = useSessionStore((state) => state.session?.displayName ?? "");
   const setSession = useSessionStore((state) => state.setSession);
+  const shownSubtitle = subtitle === undefined ? displayName : subtitle;
 
   const signingOutRef = useRef(false);
 
@@ -59,32 +66,44 @@ export function ShellHeader({ title, onBack }: ShellHeaderProps) {
   };
 
   return (
-    <View>
-      <View className="flex-row items-center justify-between gap-2 px-4 py-3">
+    <View className="bg-paper">
+      <View
+        className={[
+          "w-full flex-row items-center gap-2 px-4 py-3",
+          size === "large" ? "max-w-patient self-center" : "",
+        ].join(" ")}
+      >
         {onBack ? <BackButton iconOnly label="Back" onPress={onBack} /> : null}
         <View className="min-w-0 flex-1">
-          <Text accessibilityRole="header" className="text-lg font-bold text-ink" numberOfLines={1}>
+          {overline ? (
+            <Text tone="muted" variant="overline">
+              {overline}
+            </Text>
+          ) : null}
+          <Text accessibilityRole="header" variant={size === "large" ? "title" : "sheet-title"}>
             {title}
           </Text>
-          <Text className="text-sm text-ink-muted" numberOfLines={1}>
-            {displayName}
-          </Text>
+          {shownSubtitle ? (
+            <Text numberOfLines={1} tone="muted" variant="body">
+              {shownSubtitle}
+            </Text>
+          ) : null}
         </View>
         <Pressable
           accessibilityLabel="About the hospital"
           accessibilityRole="button"
-          className="h-12 w-12 items-center justify-center rounded-full web:hover:bg-surface active:opacity-70"
+          className={`h-icon w-icon items-center justify-center rounded-full active:bg-primary-tint ${focusRing}`}
           onPress={() => router.push("/about")}
         >
-          <Info color={colors.ink} size={22} />
+          <Info color={colors.ink} size={24} />
         </Pressable>
         <Pressable
           accessibilityLabel="Sign out"
           accessibilityRole="button"
-          className="h-12 w-12 items-center justify-center rounded-full web:hover:bg-surface active:opacity-70"
+          className={`h-icon w-icon items-center justify-center rounded-full active:bg-primary-tint ${focusRing}`}
           onPress={() => void handleSignOut()}
         >
-          <LogOut color={colors.ink} size={22} />
+          <LogOut color={colors.ink} size={24} />
         </Pressable>
       </View>
       <TimeZoneNotice />

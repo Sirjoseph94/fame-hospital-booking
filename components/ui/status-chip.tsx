@@ -1,11 +1,12 @@
 import type { ComponentType } from "react";
 import { View } from "react-native";
-import { Ban, Check, Clock, DoorOpen, ListOrdered, UserX, Users } from "lucide-react-native";
+import { Ban, CalendarCheck, Check, Clock, DoorOpen, ListOrdered, UserX, Users } from "lucide-react-native";
 
 import { Text, type TextTone } from "@/components/ui/text";
 import { colors } from "@/lib/theme-colors";
 
 export type QueueStatus =
+  | "booked"
   | "waiting"
   | "with-doctor"
   | "seen"
@@ -23,6 +24,13 @@ interface StatusStyle {
 }
 
 const styles: Record<QueueStatus, StatusStyle> = {
+  booked: {
+    label: "Booked",
+    icon: CalendarCheck,
+    container: "border border-primary bg-surface",
+    tone: "primary",
+    iconColor: colors.primary,
+  },
   waiting: {
     label: "Waiting",
     icon: Clock,
