@@ -33,8 +33,6 @@ const appointmentRow = (overrides: Partial<AppointmentRow> = {}): AppointmentRow
   appointment_type: "in-clinic",
   status: "confirmed",
   room: null,
-  video_url: null,
-  address: null,
   reason: "Cough",
   notes: null,
   session: { session_date: "2026-12-01", start_time: "09:00:00", end_time: "12:30:00" },

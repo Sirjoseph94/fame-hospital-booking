@@ -1,7 +1,9 @@
 import { useEffect, useRef } from "react";
-import { AppState, Linking, Pressable, Text, View } from "react-native";
+import { AppState, Linking, View } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 
+import { Button } from "@/components/ui/button";
+import { Text } from "@/components/ui/text";
 import { checkInCodeFromScan } from "@/lib/services/scheduling";
 
 export interface QrScannerProps {
@@ -14,7 +16,7 @@ export interface QrScannerProps {
 /** True where an in-app scanner exists (iOS/Android). */
 export const canScanQr = true;
 
-/** Camera view that reads the reception check-in QR code. */
+/** Camera view that reads the reception check-in QR code. Fills its parent. */
 export function QrScanner({ onCode, onInvalid }: QrScannerProps) {
   const [permission, requestPermission, getPermission] = useCameraPermissions();
   // Coming back from Settings: pick up a newly granted permission.
@@ -29,18 +31,17 @@ export function QrScanner({ onCode, onInvalid }: QrScannerProps) {
   const lastInvalid = useRef(0);
 
   if (!permission) {
-    return <View className="h-64 rounded-2xl bg-ink/90" />;
+    return <View className="flex-1 rounded-panel bg-primary-dark" />;
   }
 
   if (!permission.granted) {
     return (
-      <View className="h-64 items-center justify-center gap-3 rounded-2xl bg-surface-muted px-4">
-        <Text className="text-center text-base text-ink">
+      <View className="flex-1 items-center justify-center gap-4 rounded-panel bg-primary-dark px-5">
+        <Text className="text-center" tone="inverse" variant="body-lg">
           Allow camera access to scan the code at reception.
         </Text>
-        <Pressable
-          accessibilityRole="button"
-          className="min-h-12 items-center justify-center rounded-xl bg-primary px-5 active:opacity-80"
+        <Button
+          label={permission.canAskAgain ? "Allow camera" : "Open Settings"}
           onPress={() => {
             if (permission.canAskAgain) {
               void requestPermission();
@@ -48,21 +49,18 @@ export function QrScanner({ onCode, onInvalid }: QrScannerProps) {
               void Linking.openSettings();
             }
           }}
-        >
-          <Text className="text-base font-semibold text-surface">
-            {permission.canAskAgain ? "Allow camera" : "Open Settings"}
-          </Text>
-        </Pressable>
-        <Text className="text-center text-sm text-ink-muted">Or type the code below.</Text>
+          variant="secondary"
+        />
       </View>
     );
   }
 
   return (
-    <View className="h-64 overflow-hidden rounded-2xl bg-ink">
+    <View className="flex-1 overflow-hidden rounded-panel bg-ink">
       <CameraView
         barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
         facing="back"
+        style={{ flex: 1 }}
         onBarcodeScanned={({ data }) => {
           if (handled.current) return;
           const code = checkInCodeFromScan(data);
@@ -74,10 +72,9 @@ export function QrScanner({ onCode, onInvalid }: QrScannerProps) {
             onInvalid?.();
           }
         }}
-        style={{ flex: 1 }}
       />
       <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
-        <View className="h-44 w-44 rounded-3xl border-4 border-surface/80" />
+        <View className="h-56 w-56 rounded-sheet border-4 border-surface" />
       </View>
     </View>
   );

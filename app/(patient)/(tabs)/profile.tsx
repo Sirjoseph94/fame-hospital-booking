@@ -22,11 +22,12 @@ import { FormTextField } from "@/components/ui/form-text-field";
 import { FormTextInput } from "@/components/ui/form-text-input";
 import { SchedulingStatePanel } from "@/components/ui/scheduling-state-panel";
 import { CardSkeleton, ScreenLoadingSkeleton } from "@/components/ui/skeleton";
-import { useClaimDoctorInvite } from "@/lib/queries/invites";
+import { useClaimInvite } from "@/lib/queries/invites";
 import {
   usePatientProfile,
   useUpdatePatientProfile,
 } from "@/lib/queries/profile";
+import { roleHomeRoutes } from "@/lib/role-routes";
 import { authService } from "@/lib/services/auth";
 import { InviteError } from "@/lib/services/invites";
 import { useSessionStore } from "@/lib/stores/session";
@@ -53,12 +54,12 @@ export default function PatientProfileScreen() {
   const userId = session?.userId;
   const profileQuery = usePatientProfile(userId);
   const updateProfile = useUpdatePatientProfile(userId ?? "");
-  const claimDoctorInvite = useClaimDoctorInvite();
+  const claimInviteMutation = useClaimInvite();
   const [userRefreshing, setUserRefreshing] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [refreshingSession, setRefreshingSession] = useState(false);
   const saving = updateProfile.isPending;
-  const claiming = claimDoctorInvite.isPending || refreshingSession;
+  const claiming = claimInviteMutation.isPending || refreshingSession;
   const [claimMessage, setClaimMessage] = useState<string | null>(null);
   const [claimError, setClaimError] = useState<string | null>(null);
 
@@ -169,15 +170,15 @@ export default function PatientProfileScreen() {
     setClaimError(null);
     setClaimMessage(null);
     try {
-      const message = await claimDoctorInvite.mutateAsync(values.code);
+      const { message } = await claimInviteMutation.mutateAsync(values.code);
       setRefreshingSession(true);
       const refreshed = await authService.getCurrentSession();
       if (refreshed) {
         setSession(refreshed);
       }
       setClaimMessage(message);
-      if (refreshed?.role === "doctor") {
-        router.replace("/agenda");
+      if (refreshed && refreshed.role !== "patient") {
+        router.replace(roleHomeRoutes[refreshed.role]);
       }
     } catch (cause) {
       setClaimError(
@@ -246,7 +247,7 @@ export default function PatientProfileScreen() {
 
           <Card style={{ gap: 12 }}>
             <Text className="text-base font-semibold text-ink">
-              Clinician invite code
+              Have an invite code?
             </Text>
             <Text className="text-sm text-ink-muted">
               Hospital staff: enter the code from your administrator. You must
@@ -260,7 +261,7 @@ export default function PatientProfileScreen() {
                 name="code"
                 render={({ field: { onBlur, onChange, value } }) => (
                   <FormTextInput
-                    accessibilityLabel="Clinician invite code"
+                    accessibilityLabel="Staff invite code"
                     autoCapitalize="characters"
                     onBlur={onBlur}
                     onChangeText={(text) => onChange(text.toUpperCase())}
@@ -277,7 +278,7 @@ export default function PatientProfileScreen() {
               </Text>
             ) : null}
             <Pressable
-              accessibilityLabel="Claim clinician invite"
+              accessibilityLabel="Use staff invite code"
               accessibilityRole="button"
               accessibilityState={{ disabled: claiming }}
               className="min-h-12 items-center justify-center rounded-xl border border-primary web:hover:opacity-90"
@@ -287,7 +288,7 @@ export default function PatientProfileScreen() {
               {claiming ? (
                 <ActivityIndicator />
               ) : (
-                <Text className="font-semibold text-primary">Activate clinician access</Text>
+                <Text className="font-semibold text-primary">Activate staff access</Text>
               )}
             </Pressable>
           </Card>

@@ -7,8 +7,8 @@ import { useBreakpoint } from "@/lib/platform";
 
 /**
  * Admin: the tab sections at the bottom of the stack, with reports, activity,
- * settings and the doctor / patient / session detail screens opening above
- * them. On wide screens a side nav replaces the tab bar.
+ * settings, users and the doctor / patient / session detail screens opening
+ * above them. On wide screens a side nav replaces the tab bar.
  */
 export default function AdminLayout() {
   const breakpoint = useBreakpoint();
@@ -27,6 +27,7 @@ export default function AdminLayout() {
             <Stack.Screen name="doctor" />
             <Stack.Screen name="patient" />
             <Stack.Screen name="session" />
+            <Stack.Screen name="users" />
           </Stack>
         </View>
       </View>

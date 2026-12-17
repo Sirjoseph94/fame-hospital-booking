@@ -38,6 +38,14 @@ export const queryKeys = {
   notificationPreferences: (userId: string) =>
     ["notification-preferences", userId] as const,
   invites: ["invites"] as const,
+  /** Every role's invite codes (Users screen); `invites` above is doctors only. */
+  allInvites: ["invites", "all"] as const,
+  users: {
+    all: ["users"] as const,
+    list: (filter: { search: string; role: string | null; includeInactive: boolean }) =>
+      ["users", "list", filter] as const,
+    detail: (userId: string) => ["users", "detail", userId] as const,
+  },
   auditLog: ["audit-log"] as const,
   failedDeliveries: ["failed-deliveries"] as const,
   patients: {

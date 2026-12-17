@@ -26,8 +26,6 @@ export interface AppointmentContext {
   patientName: string;
   doctorName: string;
   room?: string | null;
-  videoUrl?: string | null;
-  address?: string | null;
   /** Arrival number in the session queue, once checked in. */
   queueNumber?: number | null;
   /** From hospital_info.name (falls back to "FAME Hospital"). */
@@ -54,10 +52,6 @@ function formatWhen(ctx: AppointmentContext): string {
     return `${ctx.appointmentDate}, ${ctx.startTime.slice(0, 5)}–${ctx.sessionEndTime.slice(0, 5)} clinic`;
   }
   return `${ctx.appointmentDate} at ${ctx.startTime.slice(0, 5)}`;
-}
-
-function typeLabel(): string {
-  return "In clinic";
 }
 
 export function buildPushContent(
@@ -175,11 +169,11 @@ export function buildEmailContent(
   const push = buildPushContent(eventType, ctx);
   const hospital = hospitalNameOf(ctx);
   const subject = `${hospital} — ${push.title}`;
-  const text = `${push.body}\n\nVisit type: ${typeLabel()}\nWhen: ${formatWhen(ctx)}\nDoctor: ${ctx.doctorName}\nPatient: ${ctx.patientName}`;
+  const text = `${push.body}\n\nVisit type: In clinic\nWhen: ${formatWhen(ctx)}\nDoctor: ${ctx.doctorName}\nPatient: ${ctx.patientName}`;
 
   const details = ctx.room ? `<p>Room: ${escapeHtml(ctx.room)}</p>` : "";
 
-  const html = `<p>${escapeHtml(push.body)}</p><p><strong>When:</strong> ${escapeHtml(formatWhen(ctx))}</p><p><strong>Type:</strong> ${escapeHtml(typeLabel())}</p>${details}<p>Open the ${escapeHtml(hospital)} app for details.</p>`;
+  const html = `<p>${escapeHtml(push.body)}</p><p><strong>When:</strong> ${escapeHtml(formatWhen(ctx))}</p><p><strong>Type:</strong> In clinic</p>${details}<p>Open the ${escapeHtml(hospital)} app for details.</p>`;
 
   return { subject, text, html };
 }

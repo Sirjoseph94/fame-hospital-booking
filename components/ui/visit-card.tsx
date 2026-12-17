@@ -1,14 +1,15 @@
-import { Pressable, Text, View } from "react-native";
-import { CalendarClock, MapPin } from "lucide-react-native";
+import { Pressable, View } from "react-native";
+import { ChevronRight, MapPin } from "lucide-react-native";
 
 import { Card } from "@/components/ui/card";
-import { formatSessionWhen } from "@/lib/session-groups";
-import { visitStatusLabel, type VisitProgress } from "@/lib/visit-status-label";
+import { DateBlock } from "@/components/ui/date-block";
+import { focusRing } from "@/components/ui/focus-ring";
+import { StatusChip, type QueueStatus } from "@/components/ui/status-chip";
+import { Text } from "@/components/ui/text";
+import { formatRoom, formatSessionTimes, formatSessionWhen } from "@/lib/session-groups";
+import { visitStage, visitStatusLabel, type VisitProgress } from "@/lib/visit-status-label";
 import { colors } from "@/lib/theme-colors";
-import type {
-  AppointmentDbStatus,
-  AppointmentStatus,
-} from "@/types/scheduling";
+import type { AppointmentDbStatus, AppointmentStatus, VisitStage } from "@/types/scheduling";
 
 interface VisitCardProps {
   beneficiaryName: string;
@@ -27,6 +28,15 @@ interface VisitCardProps {
   onPress?: () => void;
 }
 
+const chipByStage: Record<VisitStage, QueueStatus> = {
+  booked: "booked",
+  waiting: "waiting",
+  "with-doctor": "with-doctor",
+  seen: "seen",
+  "no-show": "no-show",
+  cancelled: "cancelled",
+};
+
 export function VisitCard({
   beneficiaryName,
   doctorName,
@@ -41,70 +51,47 @@ export function VisitCard({
   onPress,
 }: VisitCardProps) {
   const when = formatSessionWhen({ startsAt, endsAt });
-  const badge = visitStatusLabel(status, dbStatus, "patient", startsAt, new Date(), progress);
-  const summary = `${badge} visit for ${beneficiaryName} with ${doctorName}, ${when}`;
+  const label = visitStatusLabel(status, dbStatus, "patient", startsAt, new Date(), progress);
+  const stage = visitStage({ status, checkedInAt: progress?.checkedInAt, calledAt: progress?.calledAt });
+  const summary = `${label} visit for ${beneficiaryName} with ${doctorName}, ${when}${room ? `, ${formatRoom(room)}` : ""}`;
 
   const body = (
-    <Card style={{ gap: 12 }}>
-      <View className="flex-row items-start justify-between gap-3">
+    <Card className="gap-3">
+      <View className="flex-row gap-4">
+        <DateBlock date={startsAt} emphasis={status === "upcoming"} />
         <View className="min-w-0 flex-1 gap-1">
-          <Text className="text-base font-semibold text-ink" selectable>
-            {beneficiaryName}
-          </Text>
-          <Text className="text-sm text-ink-muted" selectable>
+          <Text bold selectable variant="body-lg">
             {doctorName}
           </Text>
-        </View>
-        <View
-          className={[
-            "rounded-full px-3 py-1",
-            status === "missed" ? "bg-danger/10" : progress?.calledAt ? "bg-available/15" : "bg-surface-muted",
-          ].join(" ")}
-        >
-          <Text
-            className={[
-              "text-xs font-semibold uppercase",
-              status === "missed" ? "text-danger" : "text-ink-muted",
-            ].join(" ")}
-          >
-            {badge}
+          <Text selectable variant="body">
+            {formatSessionTimes({ startsAt, endsAt })}
           </Text>
+          {room ? (
+            <View className="flex-row items-center gap-1">
+              <MapPin color={colors["ink-muted"]} size={16} />
+              <Text selectable tone="muted" variant="caption">
+                {formatRoom(room)}
+              </Text>
+            </View>
+          ) : null}
+          <Text selectable tone="muted" variant="caption">
+            {proxyTag ?? `For ${beneficiaryName}`}
+          </Text>
+          <View className="pt-1">
+            <StatusChip label={label} status={chipByStage[stage]} />
+          </View>
         </View>
+        {onPress ? (
+          <View aria-hidden className="justify-center" importantForAccessibility="no">
+            <ChevronRight color={colors["ink-muted"]} size={22} />
+          </View>
+        ) : null}
       </View>
-
-      <View className="flex-row items-center gap-2">
-        <CalendarClock color={colors["ink-muted"]} size={18} />
-        <Text className="min-w-0 flex-1 text-base text-ink" selectable>
-          {when}
-        </Text>
-      </View>
-
-      {status === "upcoming" && !progress?.checkedInAt ? (
-        <Text className="text-sm text-ink-muted">
-          Seen in order of arrival. Check in with the app when you reach reception.
-        </Text>
-      ) : null}
 
       {status === "cancelled" && sessionCancelled ? (
-        <Text className="text-sm text-ink" selectable>
+        <Text selectable variant="body">
           The doctor&apos;s clinic was cancelled
-          {sessionCancelled.reason ? `: ${sessionCancelled.reason}` : "."} Please book
-          another session.
-        </Text>
-      ) : null}
-
-      {room ? (
-        <View className="flex-row items-center gap-2">
-          <MapPin color={colors["ink-muted"]} size={18} />
-          <Text className="text-sm text-ink" selectable>
-            {/^\d/.test(room) ? `Room ${room}` : room}
-          </Text>
-        </View>
-      ) : null}
-
-      {proxyTag ? (
-        <Text className="text-sm text-ink-muted" selectable>
-          {proxyTag}
+          {sessionCancelled.reason ? `: ${sessionCancelled.reason}` : "."} Please book another session.
         </Text>
       ) : null}
     </Card>
@@ -119,7 +106,7 @@ export function VisitCard({
       accessibilityHint="Opens the visit"
       accessibilityLabel={summary}
       accessibilityRole="button"
-      className="web:hover:opacity-95 active:opacity-90"
+      className={`rounded-card active:opacity-90 ${focusRing}`}
       onPress={onPress}
     >
       {body}

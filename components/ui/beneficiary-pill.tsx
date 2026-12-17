@@ -1,5 +1,4 @@
-import { Pressable, Text } from "react-native";
-
+import { InitialsBadge, SelectCard } from "@/components/ui/select-card";
 import type { BeneficiaryRelationship } from "@/types/scheduling";
 
 interface BeneficiaryPillProps {
@@ -7,48 +6,26 @@ interface BeneficiaryPillProps {
   relationship: BeneficiaryRelationship;
   selected?: boolean;
   onPress?: () => void;
+  /** Extra line, e.g. date of birth. */
+  detail?: string;
 }
 
-function relationshipLabel(relationship: BeneficiaryRelationship): string {
+export function relationshipLabel(relationship: BeneficiaryRelationship): string {
   if (relationship === "self") {
-    return "Self";
+    return "You";
   }
   return relationship.charAt(0).toUpperCase() + relationship.slice(1);
 }
 
-export function BeneficiaryPill({
-  displayName,
-  relationship,
-  selected = false,
-  onPress,
-}: BeneficiaryPillProps) {
-  const label = `${displayName}, ${relationshipLabel(relationship)}`;
-
+/** A person the account books for (self or a family member), as a choice. */
+export function BeneficiaryPill({ displayName, relationship, selected = false, onPress, detail }: BeneficiaryPillProps) {
   return (
-    <Pressable
-      accessibilityLabel={label}
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      className={[
-        "min-h-12 justify-center rounded-full border px-4 py-2 web:hover:opacity-90",
-        selected
-          ? "border-primary bg-primary"
-          : "border-ink-muted bg-surface",
-      ].join(" ")}
+    <SelectCard
+      description={[relationshipLabel(relationship), detail].filter(Boolean).join(" · ")}
+      leading={<InitialsBadge name={displayName} />}
       onPress={onPress}
-    >
-      <Text
-        className={[
-          "text-base font-medium",
-          selected ? "text-surface" : "text-ink",
-        ].join(" ")}
-        numberOfLines={1}
-      >
-        {displayName}
-        <Text
-          className={selected ? "text-surface/90" : "text-ink-muted"}
-        >{` · ${relationshipLabel(relationship)}`}</Text>
-      </Text>
-    </Pressable>
+      selected={selected}
+      title={displayName}
+    />
   );
 }

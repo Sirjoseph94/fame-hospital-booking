@@ -90,8 +90,6 @@ export interface AppointmentRow {
   appointment_type: string;
   status: string;
   room: string | null;
-  video_url: string | null;
-  address: string | null;
   reason: string | null;
   notes: string | null;
   source?: string | null;
@@ -282,8 +280,6 @@ export function mapAppointment(row: AppointmentRow): Appointment {
     startsAt,
     endsAt,
     room: row.room ?? session?.room ?? undefined,
-    videoUrl: row.video_url ?? undefined,
-    address: row.address ?? undefined,
     reason: row.reason ?? undefined,
     notes: row.notes ?? undefined,
     source: mapSource(row.source),

@@ -1,4 +1,8 @@
-import { Text } from "react-native";
+import { View } from "react-native";
+import { RefreshCw } from "lucide-react-native";
+
+import { Text } from "@/components/ui/text";
+import { colors } from "@/lib/theme-colors";
 
 interface RefreshErrorNoticeProps {
   message: string | null | undefined;
@@ -15,11 +19,14 @@ export function RefreshErrorNotice({ message, className }: RefreshErrorNoticePro
     return null;
   }
   return (
-    <Text
+    <View
       accessibilityLiveRegion="polite"
-      className={`text-sm text-ink${className ? ` ${className}` : ""}`}
+      className={["flex-row items-start gap-2 rounded-control bg-prep-bg px-3 py-2", className].filter(Boolean).join(" ")}
     >
-      {message}
-    </Text>
+      <RefreshCw color={colors["prep-icon"]} size={18} />
+      <Text className="min-w-0 flex-1" tone="prep" variant="caption">
+        {message} Showing what we had saved.
+      </Text>
+    </View>
   );
 }

@@ -15,7 +15,10 @@ Use this guide to stand up a **fresh Supabase project** and complete **one patie
    - `EXPO_PUBLIC_SUPABASE_ANON_KEY`
 4. For local web dev, under **Authentication → URL configuration**, set **Site URL** to `http://localhost:8081` (or your Expo web port). Under **Redirect URLs**, add:
    - `http://localhost:8081/**` (or your dev origin with wildcard)
-   - Production: `https://<your-host>/reset-password` (password reset from sign-in → **Forgot password?**)
+   - Production: `https://<your-host>/reset-password`
+   - Native app: `fame-hospital://reset-password`
+
+   `/reset-password` is where both **Forgot password?** links and **email invites** (§4) land. If it isn't allowed, Supabase silently sends people to the Site URL instead and they never get to set a password.
 
 ---
 
@@ -76,6 +79,7 @@ The target is `SUPABASE_DB_URL` from your shell or `.env.migrate` (gitignored). 
 | 27 | [`20261129000400_query_performance.sql`](../supabase/migrations/20261129000400_query_performance.sql) | **Performance only, same results.** RLS policies check the caller once per query instead of once per row (doctor-only checks run only for doctors); indexes for the admin visit list, patient search (`pg_trgm`, installed into `extensions`), the updates feed and foreign-key deletes; availability views read the hospital clock once. Builds indexes with a brief write lock, so run it at a quiet time on a large database |
 | 28 | [`20261129000500_doctor_directory.sql`](../supabase/migrations/20261129000500_doctor_directory.sql) | `doctor_directory` view: doctors' names and account state for signed-in users. **Fixes patients seeing "Doctor" instead of the doctor's name** (profiles RLS hides other people's rows). The app falls back to "Doctor" until this is applied |
 | 29 | [`20261215000000_in_clinic_appointment_type.sql`](../supabase/migrations/20261215000000_in_clinic_appointment_type.sql) | Visits are **in-clinic only**. Rewrites any leftover telehealth / home-visit rows to `in-clinic`, clears `video_url`, and tightens the check constraint. No Edge Function redeploy |
+| 30 | [`20261216000000_user_management.sql`](../supabase/migrations/20261216000000_user_management.sql) | **User management** (§4). Invite codes gain a `role` (`doctor` or `admin`); `claim_user_invite` (`claim_doctor_invite` now calls it); `admin_list_users`, `admin_get_user`, `admin_set_user_role`; `guard_last_admin` trigger (the last active admin can't be demoted or deactivated, even from SQL). Invite audit entries become `user_invited` / `user_invite_revoked`. **Deploy the `admin-users` Edge Function** (§4b) for email invites |
 
 ### 2a. Existing databases (set up through the SQL Editor)
 
@@ -83,7 +87,7 @@ Databases built by pasting files into the SQL Editor have an **empty migration h
 
 1. Work out the last migration you applied by hand. For example, if you ran steps 1–10 (through `20260921000000_security_hardening.sql`), the version is `20260921000000`.
 2. Run `npm run db:baseline -- 20260921000000`. It lists the files it will mark and asks you to type `baseline`.
-3. Run `npm run db:plan`. It should show only the migrations after that version (steps 11–29 if you baselined through step 10).
+3. Run `npm run db:plan`. It should show only the migrations after that version (steps 11–30 if you baselined through step 10).
 4. Run `npm run db:push`.
 
 Earlier files only gained `drop policy if exists` guards during the migration cleanup, so their contents match what you ran by hand. If unsure whether a step was applied, baseline only up to the last one you're certain of: every migration is idempotent, so re-running an applied one is safe.
@@ -138,25 +142,55 @@ set role = 'admin', is_active = true
 where id = '00000000-0000-0000-0000-000000000000';
 ```
 
-Sign out and sign in again so the app reloads the profile role.
+Sign out and sign in again so the app reloads the profile role. This is the only account that needs SQL: everyone else is onboarded in the app (§4).
 
 ---
 
-## 4. Doctor onboarding
+## 4. Onboarding and managing users
 
-The primary path is in the app (after step 6, which adds `doctor_invites` and `claim_doctor_invite`):
+Admins manage every account from **More → Users** (also in the side navigation on tablet and desktop). It needs migration step 30.
 
-1. Sign in as an **admin**.
-2. **Roster → Invite**. Enter the doctor's email, specialty, and department, then share the code. The app does not email it.
-3. The doctor signs up (or signs in) with **that same email** and opens **Profile → claim invite**. The claim copies specialty and department onto their doctor row.
+**List.** Search by name, email or phone. Filter by role (patients, doctors, admins) and show or hide inactive accounts. Badges mark **Invite pending** (the person hasn't set a password yet) and **Inactive**.
 
-After step 10 the code can only be claimed by a signed-in user **whose email matches the invite email** (case-insensitive), and invite rows are no longer readable by non-admins.
+**Add user** offers two methods:
 
-The doctor (or an admin from **Roster → Details & schedule**) then adds clinic sessions.
+| Method | Roles | How it works |
+|---|---|---|
+| **Email invite** (recommended) | Patient, doctor, admin | The admin enters name, email and role (plus specialty and department for doctors). The `admin-users` Edge Function (§4b) creates the account and Supabase emails a link. The link opens `/reset-password`, where the person sets a password and lands on their role's home |
+| **Invite code** (fallback) | Doctor, admin | The app shows an 8-character code with its expiry; the admin shares it themselves. The person signs up or signs in with **the same email** and enters it under **Profile → Have an invite code?** Doctors land on Agenda, admins on Roster |
 
-### 4a. Break-glass: manual doctor (SQL)
+Codes can only be claimed by a signed-in user whose email matches the invite (case-insensitive). **Roster → Invite** still creates doctor codes, and pending codes of every role can be revoked from the Users screen.
 
-Use this only when the invite UI is unavailable.
+**User detail** (tap a row) shows email, phone, role, status, join date and last sign-in, with these actions:
+
+- **Change role.** Promoting to doctor asks for a specialty if they have never been a doctor. Demoting a doctor stops new bookings but keeps their history; the screen shows how many upcoming visits still need moving (use **Appointments**).
+- **Deactivate / reactivate.** A deactivated account loses all data access immediately (step 11).
+- **Resend invite**, while the invite is still pending.
+- Links to the patient record or the doctor's schedule.
+
+You can't change your own role or deactivate yourself, and the last active admin can't be demoted or deactivated. Role changes, invites, revocations and resends appear under **Activity**.
+
+People invited as **patients** don't get their `self` booking record until they add date of birth and gender; Home prompts them, the same as self sign-ups that skipped those fields.
+
+### 4b. Deploy the `admin-users` Edge Function
+
+Email invites need this function; invite codes and everything else on the Users screen work without it.
+
+```bash
+supabase functions deploy admin-users
+```
+
+- JWT verification stays **on** (`[functions.admin-users]` in `supabase/config.toml`). The function also confirms the caller is an active admin and returns 403 otherwise.
+- **No secrets to set.** It uses `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY`, which Supabase injects.
+- The set-password URLs from §1 (`https://<your-host>/reset-password`, `fame-hospital://reset-password`) must be in **Redirect URLs**.
+- Invite emails use Supabase Auth's **Invite user** template (Authentication → Emails). Set up custom SMTP before production; the built-in sender is heavily rate-limited.
+- Dependencies are pinned in `deno.json` / `deno.lock` in the function folder, like `dispatch-notifications` (§12). CI runs `deno check --frozen` on both.
+
+Inviting an email that already has a confirmed account returns "already has an account". Change their role in Users instead. If the person was invited but never set a password, use **Resend invite**.
+
+### 4c. Break-glass: manual doctor (SQL)
+
+Use this only when the in-app Users screen is unavailable.
 
 1. Create a doctor user (sign-up in app or **Authentication → Users → Add user**).
 2. Promote the profile and insert `doctors` (replace UUID and specialty):
@@ -200,7 +234,7 @@ Goal: **one successful booking** end-to-end on web. `book_session` confirms the 
 | 6 | *(Optional)* Sign in as the doctor | Booking appears under that session on **Agenda**; session shows “1 / N booked” |
 | 7 | *(Optional)* Check-in / queue | With the reception code, the patient joins the queue; the doctor can **Call next** |
 
-If no doctors or sessions appear, finish [§4 Doctor onboarding](#4-doctor-onboarding) and ensure `doctors.is_accepting_bookings = true` and the doctor has a future session with places left.
+If no doctors or sessions appear, onboard a doctor ([§4](#4-onboarding-and-managing-users)) and ensure `doctors.is_accepting_bookings = true` and the doctor has a future session with places left.
 
 ---
 
@@ -270,13 +304,17 @@ Booking writes go through **SECURITY DEFINER RPCs**; patients have no direct INS
 | `delete_my_account` | Patient self-deletion (step 15) |
 | `remove_beneficiary` | Hide a family member (step 19) |
 | `retry_notification_delivery` | Admin re-queues a failed message (step 21) |
+| `claim_user_invite` | Signed-in user claims a doctor or admin invite code; email must match (step 30) |
+| `admin_list_users` / `admin_get_user` | Admin-only user directory, including email and invite status from `auth.users` (step 30) |
+| `admin_set_user_role` | Admin changes another user's role; refuses own role and the last active admin (step 30) |
 
 Other rules:
 
 - Doctors may update their own appointments directly, but only `status` (pending→confirmed/cancelled, confirmed→completed/cancelled), `room` and `notes`. Visits are in-clinic (step 29). `video_url`, when set, must be `https://`; new bookings leave it null. Nobody can change `session_id` directly.
 - Deactivated accounts (`profiles.is_active = false`) lose all data access, including RPCs, even with a live session (step 11).
 - Internal SECURITY DEFINER helpers (`enqueue_notification_deliveries`, `log_admin_audit`, trigger functions, `session_booking_error`) are not executable by `anon`/`authenticated`.
-- **Admin audit:** `admin_audit_log` (admins read-only) records doctor invite creation/revocation and account deactivation/reactivation; shown in the app under **Activity**.
+- **Admin audit:** `admin_audit_log` (admins read-only) records invites (`user_invited`, `user_invite_revoked`, `user_invite_resent`), role changes (`user_role_changed`), account deactivation/reactivation, and settings changes; shown in the app under **Activity**. Entries written before step 30 keep their old `doctor_invite_*` names.
+- `admin_find_auth_user` is executable only with the service role key (used by the `admin-users` Edge Function).
 
 History: steps 8 and 10 introduced slot-hold RPCs (`hold_slot_if_available`, `book_appointment_from_hold`, …) for the original slot model. Step 22 removed them.
 
@@ -296,7 +334,10 @@ History: steps 8 and 10 introduced slot-hold RPCs (`hold_slot_if_available`, `bo
 | Login works but wrong screens | `profiles.role`; sign out/in; `is_active = true` |
 | No doctors in picker | `doctors` row exists, `is_active`, `is_accepting_bookings` |
 | No sessions | Doctor **Schedule** tab (or admin **Roster → Details & schedule**); session `status = 'scheduled'`, not ended, places left. Wrong “ended” cut-off → check `hospital_settings.time_zone` (§6a) |
-| RLS errors in console | Migrations 1–29 applied; user authenticated |
+| RLS errors in console | Migrations 1–30 applied; user authenticated |
+| Invite or reset link opens the home page instead of “Set your password” | The link's URL isn't in **Redirect URLs** (§1) |
+| “Add user” by email fails with a network or 404 error | `admin-users` Edge Function not deployed (§4b) |
+| Can't demote or deactivate an admin | They're the last active admin; promote someone else first |
 
 ---
 
@@ -321,7 +362,7 @@ Optional tuning:
 In **Authentication → URL configuration**:
 
 - **Site URL:** `https://<your-host>`
-- **Redirect URLs:** `https://<your-host>/**` and `https://<your-host>/reset-password`
+- **Redirect URLs:** `https://<your-host>/**`, `https://<your-host>/reset-password` and `fame-hospital://reset-password` (password reset and email invites)
 
 Match email templates and confirm links to the same host.
 
@@ -329,12 +370,13 @@ Match email templates and confirm links to the same host.
 
 ## 11. Launch smoke matrix
 
-Run on the **production** web URL after export/deploy. Apply migrations **1–29** before traffic.
+Run on the **production** web URL after export/deploy. Apply migrations **1–30** and deploy both Edge Functions (§4b, §12) before traffic.
 
 | Area | Check |
 |------|--------|
-| Ops | `npm run db:status` shows steps 1–29 applied, including `doctor_directory` and the in-clinic constraint |
-| Onboarding | Admin **Roster → Invite** → doctor **Profile → claim** → Schedule: add weekly sessions |
+| Ops | `npm run db:status` shows steps 1–30 applied, including `doctor_directory`, the in-clinic constraint and user management |
+| Onboarding | **Users → Add user → Email invite** a doctor → they set a password from the email → Agenda → Schedule: add weekly sessions. Repeat with an **invite code** for an admin (Profile → Have an invite code?) |
+| Users | Change a role; deactivate then reactivate; try to demote the last admin (refused); Activity shows each change |
 | Patient book | Doctor → session (places left) → details → Book; “You’re booked” shows the session and arrival note; My Visits shows **confirmed** |
 | Sessions | Fill a session to its limit → it disappears for patients (waitlist if enabled); cancel a booked session → patients get “visit cancelled” |
 | Queue | Check-in with the reception code → queue number; doctor **Call next** → “it’s your turn” |
@@ -482,7 +524,7 @@ Server secrets (`NOTIFICATION_WEBHOOK_SECRET`, Resend, Twilio) are **Supabase Ed
 
 ### Database and Edge Functions are not deployed by CI
 
-Migrations (§2, `npm run db:push`) and the Edge Function (§12) are deployed by hand, **before** the app build or update that depends on them. This is deliberate: a bad migration can't be undone with a rollback.
+Migrations (§2, `npm run db:push`) and the Edge Functions (`admin-users` §4b, `dispatch-notifications` §12) are deployed by hand, **before** the app build or update that depends on them. This is deliberate: a bad migration can't be undone with a rollback.
 
 ### Dependencies and the lockfile (EAS runs on Linux)
 

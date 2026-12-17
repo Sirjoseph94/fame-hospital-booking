@@ -40,7 +40,15 @@ Restart the dev server after changing env vars. Never commit `.env`.
 
 ## Database setup
 
-There is no `supabase/schema.sql`. Schema lives in `supabase/migrations/` and runs in filename order. Preferred path: copy `.env.migrate.example` to `.env.migrate`, then `npm run db:status`, `npm run db:plan`, and `npm run db:push` (see [docs/RUNBOOK.md](docs/RUNBOOK.md) §2, including §2a if the database was created by pasting SQL).
+There is no `supabase/schema.sql`. Schema lives in `supabase/migrations/` and runs in filename order. Recommended:
+
+```bash
+cp .env.migrate.example .env.migrate   # then set SUPABASE_DB_URL
+npm run db:status                      # what's applied and what's pending
+npm run db:push                        # apply pending migrations
+```
+
+`npm run db:plan` previews a push without applying it. If you can't run the script, paste each pending migration into the Supabase SQL Editor in filename order. See [docs/RUNBOOK.md](docs/RUNBOOK.md) §2, including §2a if the database was created by pasting SQL.
 
 Test the chain locally with `bash supabase/tests/run.sh` (needs Docker).
 
@@ -48,7 +56,7 @@ Optional commented seed templates: `supabase/seed_pilot.sql`.
 
 Transactional notifications (opt-in email, SMS, native push) require the Edge Function and webhook described in [docs/RUNBOOK.md](docs/RUNBOOK.md) §12.
 
-**Roles:** Sign-up creates a **patient** profile. Promote the first **admin** in Supabase (RUNBOOK §3). Doctors join from **Admin → Roster → Invite**, then **Profile → claim** on the doctor's account (RUNBOOK §4). SQL promotion is break-glass only.
+**Roles:** Sign-up creates a **patient** profile. Promote the first **admin** in Supabase (RUNBOOK §3). After that, admins onboard users in the app from **Admin → More → Users** (email invites or invite codes); doctors can also be invited from **Admin → Roster**. SQL promotion is break-glass only.
 
 ## Run locally
 
@@ -87,7 +95,7 @@ See [docs/RUNBOOK.md](docs/RUNBOOK.md) §10–11 for hosting, Supabase Auth URLs
 | `app/(auth)/` | Sign-in, sign-up |
 | `app/(patient)/` | Home, book flow, visits, profile |
 | `app/(doctor)/` | Agenda (sessions and their bookings), schedule (create/cancel sessions), profile |
-| `app/(admin)/` | Roster, appointments, capacity, doctor schedule |
+| `app/(admin)/` | Users (onboarding, roles, access), roster, appointments, capacity, doctor schedule |
 | `lib/services/` | Supabase services (`auth`, `scheduling`, …) |
 | `lib/supabase.ts` | Supabase client |
 | `supabase/` | Schema, migrations, optional seed |

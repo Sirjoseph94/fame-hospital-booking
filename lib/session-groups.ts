@@ -42,6 +42,16 @@ export function formatSessionWhen(session: Pick<ClinicSession, "startsAt" | "end
   return `${format(parseISO(session.startsAt), "EEE, MMM d")} · ${formatSessionTimes(session)}`;
 }
 
+/** "Room 4" for a bare number, otherwise the room name as entered. */
+export function formatRoom(room: string): string {
+  return /^\d/.test(room) ? `Room ${room}` : room;
+}
+
+/** "Friday 19 December" and "9:00 AM – 12:00 PM" as separate lines. */
+export function formatSessionDay(session: Pick<ClinicSession, "startsAt">): string {
+  return format(parseISO(session.startsAt), "EEEE d MMMM");
+}
+
 /** "12 places left" / "1 place left" / "Full". */
 export function placesLeftLabel(placesLeft: number): string {
   if (placesLeft <= 0) {

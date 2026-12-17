@@ -122,8 +122,6 @@ export interface Appointment {
   startsAt?: string;
   endsAt?: string;
   room?: string;
-  videoUrl?: string;
-  address?: string;
   reason?: string;
   notes?: string;
   source: AppointmentSource;

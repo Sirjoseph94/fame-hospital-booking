@@ -76,7 +76,8 @@ select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000
 set role authenticated;
 insert into public.doctor_invites (code, email, specialty, created_by)
 values ('INVITE01', 'D@X.test', 'Cardiology', auth.uid());
-select t.ok((select count(*) from public.admin_audit_log where action = 'doctor_invite_created') = 1,
+select t.ok((select count(*) from public.admin_audit_log
+             where action = 'user_invited' and metadata->>'method' = 'code' and metadata->>'role' = 'doctor') = 1,
   'audit trigger still logs invite creation (admin)');
 
 -- ---------------------------------------------------------------- Q tries to steal the invite
@@ -1101,5 +1102,193 @@ do $$ begin
   exception when insufficient_privilege then raise notice 'PASS: signed-out visitors cannot read doctor_directory'; end;
 end $$;
 reset role;
+
+-- =================================================================== user management
+-- U1 future admin (signed in before), U2 future doctor, U3 invite not accepted yet, U4 doctor via code.
+reset role;
+select set_config('request.jwt.claims', '', false);
+insert into auth.users (id, email, raw_user_meta_data, email_confirmed_at, last_sign_in_at) values
+  ('00000000-0000-0000-0000-0000000001a1', 'u1@x.test', '{"full_name":"Una Admin"}', now(), now()),
+  ('00000000-0000-0000-0000-0000000001a2', 'u2@x.test', '{"full_name":"Uche Doc"}', now(), null),
+  ('00000000-0000-0000-0000-0000000001a3', 'u3@x.test', '{"full_name":"Pending 50%_Person"}', null, null),
+  ('00000000-0000-0000-0000-0000000001a4', 'u4@x.test', '{"full_name":"Ulla Doc"}', now(), null);
+
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a1","email":"p@x.test","role":"authenticated"}', false);
+set role authenticated;
+do $$ begin
+  begin
+    perform * from public.admin_list_users();
+    raise exception 'FAIL: patient listed users';
+  exception when insufficient_privilege then raise notice 'PASS: patients cannot list users'; end;
+  begin
+    perform * from public.admin_get_user('00000000-0000-0000-0000-0000000000ad');
+    raise exception 'FAIL: patient read a user via admin_get_user';
+  exception when insufficient_privilege then raise notice 'PASS: patients cannot read users via admin_get_user'; end;
+  begin
+    perform * from public.admin_find_auth_user('a@x.test');
+    raise exception 'FAIL: authenticated called admin_find_auth_user';
+  exception when insufficient_privilege then raise notice 'PASS: admin_find_auth_user is service-role only'; end;
+end $$;
+select t.ok(public.admin_set_user_role('00000000-0000-0000-0000-0000000000a1', 'admin')->>'code' = 'FORBIDDEN',
+  'patients cannot change roles (not even their own)');
+select t.ok((select role from public.profiles where id = auth.uid()) = 'patient', 'patient is still a patient');
+reset role;
+
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000d1","email":"d@x.test","role":"authenticated"}', false);
+set role authenticated;
+do $$ begin
+  begin
+    perform * from public.admin_list_users();
+    raise exception 'FAIL: doctor listed users';
+  exception when insufficient_privilege then raise notice 'PASS: doctors cannot list users'; end;
+end $$;
+select t.ok(public.admin_set_user_role('00000000-0000-0000-0000-0000000001a3', 'doctor', 'GP')->>'code' = 'FORBIDDEN',
+  'doctors cannot change roles');
+reset role;
+
+select set_config('request.jwt.claims', '', false);
+set role anon;
+do $$ begin
+  begin
+    perform * from public.admin_list_users();
+    raise exception 'FAIL: anon listed users';
+  exception when insufficient_privilege then raise notice 'PASS: anon cannot list users'; end;
+  begin
+    perform public.admin_set_user_role(gen_random_uuid(), 'admin');
+    raise exception 'FAIL: anon called admin_set_user_role';
+  exception when insufficient_privilege then raise notice 'PASS: anon cannot change roles'; end;
+  begin
+    perform public.claim_user_invite('ANYTHING');
+    raise exception 'FAIL: anon called claim_user_invite';
+  exception when insufficient_privilege then raise notice 'PASS: anon cannot claim invites'; end;
+end $$;
+reset role;
+
+-- Admin lists and searches.
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000ad","email":"a@x.test","role":"authenticated"}', false);
+set role authenticated;
+select t.ok((select email = 'u3@x.test' and not email_confirmed and role = 'patient' from public.admin_list_users('U3@X'))
+  and (select count(*) from public.admin_list_users('u3@x')) = 1,
+  'admin finds a user by email (case-insensitive) and sees the invite is not accepted');
+select t.ok((select email_confirmed and last_sign_in_at is not null from public.admin_list_users('Una')),
+  'admin sees confirmed accounts and their last sign-in');
+select t.ok((select count(*) from public.admin_list_users('_')) = 1 and (select count(*) from public.admin_list_users('50%')) = 1,
+  'search treats % and _ literally');
+select t.ok((select count(*) from public.admin_list_users('+15551234567')) = 1, 'admin finds a user by phone');
+select t.ok((select count(*) from public.admin_list_users(null, 'admin')) = 1
+  and (select bool_and(role = 'doctor') from public.admin_list_users(null, 'doctor')),
+  'role filter');
+select t.ok((select count(*) from public.admin_list_users(null, null, true, 2, 0)) = 2
+  and not exists (select id from public.admin_list_users(null, null, true, 2, 0)
+                  intersect select id from public.admin_list_users(null, null, true, 2, 2)),
+  'limit/offset paging');
+select t.ok((select email from public.admin_get_user('00000000-0000-0000-0000-0000000001a2')) = 'u2@x.test',
+  'admin reads one user');
+do $$ begin
+  begin
+    perform * from public.admin_list_users(null, 'superuser');
+    raise exception 'FAIL: unknown role filter accepted';
+  exception when invalid_parameter_value then raise notice 'PASS: unknown role filter is rejected'; end;
+end $$;
+
+-- Role changes.
+select t.ok(public.admin_set_user_role('00000000-0000-0000-0000-0000000000ad', 'patient')->>'code' = 'CANNOT_CHANGE_OWN_ROLE',
+  'admin cannot change own role');
+select t.ok(public.admin_set_user_role('00000000-0000-0000-0000-0000000001a1', 'owner')->>'code' = 'INVALID_INPUT',
+  'unknown role is rejected');
+select t.ok((public.admin_set_user_role('00000000-0000-0000-0000-0000000001a1', 'admin')->>'success')::boolean,
+  'admin promotes a patient to admin');
+select t.ok((select role from public.profiles where id = '00000000-0000-0000-0000-0000000001a1') = 'admin',
+  'the promoted user is an admin');
+select t.ok(exists (select 1 from public.admin_audit_log where action = 'user_role_changed'
+                    and target_id = '00000000-0000-0000-0000-0000000001a1'
+                    and metadata->>'from' = 'patient' and metadata->>'to' = 'admin'
+                    and actor_id = '00000000-0000-0000-0000-0000000000ad'),
+  'role change is audited with from/to');
+select t.ok(public.admin_set_user_role('00000000-0000-0000-0000-0000000001a2', 'doctor')->>'code' = 'SPECIALTY_REQUIRED',
+  'a new doctor needs a specialty');
+select t.ok((public.admin_set_user_role('00000000-0000-0000-0000-0000000001a2', 'doctor', ' Dermatology ', 'Skin Clinic')->>'success')::boolean,
+  'admin promotes a patient to doctor');
+select t.ok((select specialty = 'Dermatology' and department = 'Skin Clinic' and is_active from public.doctors where id = '00000000-0000-0000-0000-0000000001a2'),
+  'promotion creates the doctor row (trimmed specialty, department)');
+select t.ok((public.admin_set_user_role('00000000-0000-0000-0000-0000000001a2', 'patient')->>'success')::boolean,
+  'admin demotes a doctor to patient');
+select t.ok((select not is_active and not is_accepting_bookings from public.doctors where id = '00000000-0000-0000-0000-0000000001a2'),
+  'demoting a doctor keeps the doctor row but deactivates it');
+select t.ok((public.admin_set_user_role('00000000-0000-0000-0000-0000000001a2', 'doctor')->>'success')::boolean,
+  'a former doctor can be promoted again without a specialty');
+select t.ok((select is_active and is_accepting_bookings and specialty = 'Dermatology' from public.doctors where id = '00000000-0000-0000-0000-0000000001a2'),
+  're-promotion reactivates the existing doctor row');
+select t.ok((public.admin_set_user_role('00000000-0000-0000-0000-0000000001a1', 'patient')->>'success')::boolean,
+  'admin demotes another admin while one admin remains');
+reset role;
+
+-- The last active admin can't be demoted or deactivated, even by the owner.
+select set_config('request.jwt.claims', '', false);
+do $$ begin
+  begin
+    update public.profiles set role = 'patient' where id = '00000000-0000-0000-0000-0000000000ad';
+    raise exception 'FAIL: last admin demoted';
+  exception when insufficient_privilege then raise notice 'PASS: last admin cannot be demoted'; end;
+  begin
+    update public.profiles set is_active = false where id = '00000000-0000-0000-0000-0000000000ad';
+    raise exception 'FAIL: last admin deactivated';
+  exception when insufficient_privilege then raise notice 'PASS: last admin cannot be deactivated'; end;
+end $$;
+
+-- Invite codes for admins and doctors.
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000ad","email":"a@x.test","role":"authenticated"}', false);
+set role authenticated;
+insert into public.doctor_invites (code, email, role, created_by)
+values ('ADMINV01', 'U3@x.test', 'admin', auth.uid());
+insert into public.doctor_invites (code, email, specialty, department, created_by)
+values ('DOCINV03', 'u4@x.test', 'Oncology', null, auth.uid());
+insert into public.doctor_invites (code, email, role, created_by)
+values ('ADMINV02', 'nobody@x.test', 'admin', auth.uid());
+do $$ begin
+  begin
+    insert into public.doctor_invites (code, email, created_by) values ('DOCNOSP1', 'n@x.test', auth.uid());
+    raise exception 'FAIL: doctor invite without specialty accepted';
+  exception when check_violation then raise notice 'PASS: doctor invites still need a specialty'; end;
+  begin
+    insert into public.doctor_invites (code, email, role, created_by) values ('BADROLE1', 'n@x.test', 'patient', auth.uid());
+    raise exception 'FAIL: patient invite code accepted';
+  exception when check_violation then raise notice 'PASS: invite codes are for doctors and admins only'; end;
+end $$;
+select t.ok(exists (select 1 from public.admin_audit_log where action = 'user_invited'
+                    and metadata->>'role' = 'admin' and metadata->>'method' = 'code' and metadata->>'email' = 'U3@x.test'),
+  'admin invite codes are audited as user_invited (method code)');
+update public.doctor_invites set status = 'revoked' where code = 'ADMINV02';
+select t.ok(exists (select 1 from public.admin_audit_log where action = 'user_invite_revoked' and metadata->>'role' = 'admin'),
+  'revoking an invite is audited');
+reset role;
+
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a2","email":"q@x.test","role":"authenticated"}', false);
+set role authenticated;
+select t.ok((public.claim_user_invite('ADMINV01')->>'success')::boolean = false,
+  'claim_user_invite: an invite for another email fails');
+select t.ok((select role from public.profiles where id = auth.uid()) = 'patient', 'and grants nothing');
+reset role;
+
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000001a3","email":"u3@X.TEST","role":"authenticated"}', false);
+set role authenticated;
+create temp table claim_res as select public.claim_user_invite(' adminv01 ') as j;
+grant select on claim_res to public;
+select t.ok(((select j from claim_res)->>'success')::boolean and (select j from claim_res)->>'role' = 'admin',
+  'claim_user_invite grants the admin role (email and code case-insensitive)');
+select t.ok((select role from public.profiles where id = auth.uid()) = 'admin'
+  and not exists (select 1 from public.doctors where id = auth.uid()),
+  'admin invite sets the role without creating a doctor row');
+select t.ok((public.claim_user_invite('ADMINV01')->>'success')::boolean = false, 'an admin invite cannot be claimed twice');
+reset role;
+
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000001a4","email":"u4@x.test","role":"authenticated"}', false);
+set role authenticated;
+select t.ok(public.claim_user_invite('DOCINV03')->>'role' = 'doctor', 'claim_user_invite grants the doctor role');
+reset role;
+select t.ok((select specialty = 'Oncology' and department = 'Outpatients' and is_active from public.doctors
+             where id = '00000000-0000-0000-0000-0000000001a4')
+  and (select status from public.doctor_invites where code = 'DOCINV03') = 'accepted',
+  'doctor invite creates the doctor row and is marked accepted');
 
 \echo ALL TESTS PASSED

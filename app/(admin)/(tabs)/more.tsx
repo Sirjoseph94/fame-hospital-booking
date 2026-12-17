@@ -1,7 +1,7 @@
 import type { ComponentType } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { router, type Href } from "expo-router";
-import { ChartColumn, ChevronRight, History, Info, Settings } from "lucide-react-native";
+import { ChartColumn, ChevronRight, History, Info, Settings, UserCog } from "lucide-react-native";
 
 import { ShellHeader } from "@/components/shell-header";
 import { Card } from "@/components/ui/card";
@@ -13,6 +13,7 @@ const items: {
   description: string;
   Icon: ComponentType<{ color?: string; size?: number }>;
 }[] = [
+  { href: "/users", label: "Users", description: "Add patients, doctors and admins; roles and access", Icon: UserCog },
   { href: "/reports", label: "Reports", description: "Attendance, no-shows and waiting times", Icon: ChartColumn },
   { href: "/activity", label: "Activity", description: "Failed messages and admin changes", Icon: History },
   { href: "/settings", label: "Settings", description: "Hospital details, booking rules, check-in poster", Icon: Settings },

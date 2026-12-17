@@ -1,7 +1,7 @@
+import { useState } from "react";
 import { TextInput, type TextInputProps } from "react-native";
 
-const inputClassName =
-  "min-h-12 rounded-xl border border-ink-muted bg-surface px-4 text-base text-ink";
+import { colors } from "@/lib/theme-colors";
 
 type FormTextInputKind =
   | "text"
@@ -13,83 +13,48 @@ type FormTextInputKind =
 
 export interface FormTextInputProps extends TextInputProps {
   kind?: FormTextInputKind;
+  /** Draws the field in the error colour. */
+  invalid?: boolean;
 }
 
-export function FormTextInput({
-  kind = "text",
-  className,
-  ...props
-}: FormTextInputProps) {
-  const mergedClassName = className
-    ? `${inputClassName} ${className}`
-    : inputClassName;
+const kindProps: Record<FormTextInputKind, TextInputProps> = {
+  text: { autoCapitalize: "words" },
+  email: {
+    autoCapitalize: "none",
+    autoComplete: "email",
+    inputMode: "email",
+    keyboardType: "email-address",
+    textContentType: "emailAddress",
+  },
+  password: { autoCapitalize: "none", autoComplete: "password", secureTextEntry: true, textContentType: "password" },
+  number: { inputMode: "numeric", keyboardType: "number-pad" },
+  phone: { autoCapitalize: "none", keyboardType: "phone-pad", textContentType: "telephoneNumber" },
+  multiline: { multiline: true, textAlignVertical: "top" },
+};
 
-  if (kind === "email") {
-    return (
-      <TextInput
-        autoCapitalize="none"
-        autoComplete="email"
-        className={mergedClassName}
-        inputMode="email"
-        keyboardType="email-address"
-        textContentType="emailAddress"
-        {...props}
-      />
-    );
-  }
-
-  if (kind === "password") {
-    return (
-      <TextInput
-        autoCapitalize="none"
-        autoComplete={props.autoComplete ?? "password"}
-        className={mergedClassName}
-        secureTextEntry
-        textContentType="password"
-        {...props}
-      />
-    );
-  }
-
-  if (kind === "number") {
-    return (
-      <TextInput
-        className={mergedClassName}
-        inputMode="numeric"
-        keyboardType="number-pad"
-        {...props}
-      />
-    );
-  }
-
-  if (kind === "phone") {
-    return (
-      <TextInput
-        autoCapitalize="none"
-        className={mergedClassName}
-        keyboardType="phone-pad"
-        textContentType="telephoneNumber"
-        {...props}
-      />
-    );
-  }
-
-  if (kind === "multiline") {
-    return (
-      <TextInput
-        className={`min-h-24 rounded-xl border border-ink-muted bg-surface px-4 py-3 text-base text-ink ${className ?? ""}`}
-        multiline
-        textAlignVertical="top"
-        {...props}
-      />
-    );
-  }
-
+export function FormTextInput({ kind = "text", invalid = false, className, onFocus, onBlur, ...props }: FormTextInputProps) {
+  const [focused, setFocused] = useState(false);
   return (
     <TextInput
-      autoCapitalize="words"
-      className={mergedClassName}
+      placeholderTextColor={colors["ink-muted"]}
+      {...kindProps[kind]}
       {...props}
+      className={[
+        "rounded-field border-2 bg-surface px-4 font-sans text-body text-ink web:outline-none",
+        kind === "multiline" ? "min-h-28 py-3" : "min-h-secondary py-3",
+        focused ? "border-focus" : invalid ? "border-danger" : "border-line-strong",
+        className,
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      onBlur={(event) => {
+        setFocused(false);
+        onBlur?.(event);
+      }}
+      onFocus={(event) => {
+        setFocused(true);
+        onFocus?.(event);
+      }}
     />
   );
 }

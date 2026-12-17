@@ -8,6 +8,11 @@ export interface DraftSession {
   id: string;
   startsAt: string;
   endsAt: string;
+  room?: string;
+  /** No places left: the patient joins its waitlist instead of booking. */
+  full?: boolean;
+  /** People already waiting when it was picked. */
+  waitlistCount?: number;
 }
 
 interface BookingState {

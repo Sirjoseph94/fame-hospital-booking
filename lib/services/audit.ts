@@ -84,6 +84,20 @@ export function describeAuditEntry(entry: AuditEntry): string {
       return `Changed settings${changedFields(entry.metadata)}`;
     case "check_in_code_rotated":
       return "Issued a new check-in code";
+    case "user_invited": {
+      const role = typeof entry.metadata.role === "string" ? entry.metadata.role : "user";
+      const how = entry.metadata.method === "code" ? "an invite code" : "an email invite";
+      return `Invited ${email ?? "someone"} as ${role === "admin" ? "an admin" : `a ${role}`} (${how})`;
+    }
+    case "user_invite_revoked":
+      return `Revoked the invite code for ${email ?? "someone"}`;
+    case "user_invite_resent":
+      return `Resent the email invite to ${email ?? who}`;
+    case "user_role_changed": {
+      const from = typeof entry.metadata.from === "string" ? entry.metadata.from : "?";
+      const to = typeof entry.metadata.to === "string" ? entry.metadata.to : "?";
+      return `Changed ${who}'s role from ${from} to ${to}`;
+    }
     default:
       return entry.action.replace(/_/g, " ");
   }
