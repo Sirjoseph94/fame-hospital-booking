@@ -1,39 +1,43 @@
 import { useEffect } from "react";
-import { Pressable, Text, View } from "react-native";
+import { View } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import { format, isSameDay, parseISO } from "date-fns";
-import { BellRing, QrCode } from "lucide-react-native";
+import { Keyboard, QrCode } from "lucide-react-native";
 
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { checkInWindow } from "@/lib/check-in";
+import { QueueTicket, type QueueTicketState } from "@/components/ui/queue-ticket";
+import { Text } from "@/components/ui/text";
+import { checkInOpensAt, checkInWindow } from "@/lib/check-in";
 import { useHospitalSettings } from "@/lib/queries/hospital-settings";
 import { QUEUE_REFRESH_MS, useQueueStatus } from "@/lib/queries/visit-flow";
 import { queryKeys } from "@/lib/query/keys";
-import { colors } from "@/lib/theme-colors";
+import { formatRoom } from "@/lib/session-groups";
 import type { Appointment } from "@/types/scheduling";
 
-function ordinal(n: number): string {
-  const suffix = n % 100 >= 11 && n % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th";
-  return `${n}${suffix}`;
-}
+const DEFAULT_CHECK_IN_OPENS_MINUTES = 120;
 
 interface QueueStatusCardProps {
   visit: Appointment & { startsAt: string; endsAt: string };
   room?: string;
-  /** Opens the check-in sheet. */
-  onCheckIn: () => void;
-  /** Smaller layout for the Home card. */
+  /** Home and list cards: one "Check in" button that opens the visit. */
   compact?: boolean;
+  /** Compact only: open the visit to check in. */
+  onCheckIn?: () => void;
+  /** Full card: open the camera (omit where there's no scanner, e.g. web). */
+  onScan?: () => void;
+  /** Full card: type the code from the poster. */
+  onTypeCode?: () => void;
 }
 
 /**
- * The visit on the day: a check-in button when check-in is open, then the
- * patient's place in line (live), then "it's your turn".
+ * The visit on the day: when check-in opens, the check-in actions while it's
+ * open, then the patient's live ticket and "it's your turn".
  */
-export function QueueStatusCard({ visit, room, onCheckIn, compact = false }: QueueStatusCardProps) {
+export function QueueStatusCard({ visit, room, compact = false, onCheckIn, onScan, onTypeCode }: QueueStatusCardProps) {
   const queryClient = useQueryClient();
   const settingsQuery = useHospitalSettings();
-  const opensMinutes = settingsQuery.data?.checkInOpensMinutes ?? 120;
+  const opensMinutes = settingsQuery.data?.checkInOpensMinutes ?? DEFAULT_CHECK_IN_OPENS_MINUTES;
   const statusQuery = useQueueStatus(visit.id, {
     enabled: visit.status === "upcoming" && Boolean(visit.sessionId) && Boolean(visit.checkedInAt),
     live: false,
@@ -71,86 +75,79 @@ export function QueueStatusCard({ visit, room, onCheckIn, compact = false }: Que
     return null;
   }
 
-  const roomText = room ? (/^\d/.test(room) ? `Room ${room}` : room) : null;
+  const roomText = room ? formatRoom(room) : undefined;
 
-  if (calledAt) {
-    return (
-      <Card style={{ gap: 6, borderWidth: 2, borderColor: colors.available }}>
-        <View accessibilityLiveRegion="assertive" className="flex-row items-center gap-3">
-          <BellRing color={colors.available} size={28} />
-          <View className="min-w-0 flex-1">
-            <Text className="text-lg font-bold text-ink">It&apos;s your turn</Text>
-            <Text className="text-base text-ink">
-              The doctor is ready to see you{roomText ? ` in ${roomText}` : ""}.
-            </Text>
-          </View>
-        </View>
-      </Card>
-    );
-  }
-
-  if (checkedInAt) {
+  if (calledAt || checkedInAt) {
     const position = status?.position;
-    return (
-      <Card style={{ gap: 10 }}>
-        <View className="flex-row items-center gap-4">
-          <View
-            accessibilityLabel={`Your number is ${queueNumber ?? "being assigned"}`}
-            className="h-16 w-16 items-center justify-center rounded-2xl bg-primary"
-          >
-            <Text className="text-2xl font-extrabold text-surface">{queueNumber ?? "–"}</Text>
-          </View>
-          <View accessibilityLiveRegion="polite" className="min-w-0 flex-1 gap-0.5">
-            <Text className="text-base font-bold text-ink">
-              {position === 1 ? "You're next" : position ? `You're ${ordinal(position)} in line` : "Checked in"}
-            </Text>
-            <Text className="text-sm text-ink-muted">
-              {status
-                ? `${status.waiting} waiting${status.nowServing ? ` · now seeing #${status.nowServing}` : ""}`
-                : "Finding your place in line…"}
-            </Text>
-          </View>
-        </View>
-        {!compact ? (
-          <Text className="text-xs text-ink-muted">
-            Updates every {QUEUE_REFRESH_MS / 1000} seconds. We&apos;ll notify you when you&apos;re next and when it&apos;s your turn.
-            Checked in at {format(parseISO(checkedInAt), "h:mm a")}.
+    const state: QueueTicketState = calledAt
+      ? { kind: "called", room: roomText }
+      : position === 1
+        ? { kind: "next" }
+        : position
+          ? { kind: "waiting", peopleAhead: position - 1, nowServing: status?.nowServing }
+          : { kind: "finding" };
+    const footnote = compact
+      ? undefined
+      : calledAt
+        ? "The doctor is ready to see you."
+        : `Updates every ${QUEUE_REFRESH_MS / 1000} seconds. We'll notify you when you're next and when it's your turn.${
+            checkedInAt ? ` Checked in at ${format(parseISO(checkedInAt), "h:mm a")}.` : ""
+          }`;
+    return <QueueTicket footnote={footnote} queueNumber={queueNumber} state={state} />;
+  }
+
+  const checkInState = checkInWindow(visit.startsAt, visit.endsAt, opensMinutes);
+  const today = isSameDay(parseISO(visit.startsAt), new Date());
+  const opensAt = checkInOpensAt(visit.startsAt, opensMinutes);
+
+  if (checkInState === "open") {
+    if (compact) {
+      return (
+        <Card className="gap-3">
+          <Text bold variant="body-lg">
+            Check-in is open
           </Text>
+          <Text tone="muted" variant="body">
+            Arrived at the hospital? Check in to join the queue.
+          </Text>
+          {onCheckIn ? <Button icon={QrCode} label="Check in" onPress={onCheckIn} /> : null}
+        </Card>
+      );
+    }
+    return (
+      <Card className="gap-3">
+        <Text accessibilityRole="header" bold variant="body-lg">
+          Check-in is open
+        </Text>
+        <Text variant="body">
+          At reception, scan the QR code on the poster to join the queue. Patients are seen in order of arrival.
+        </Text>
+        {onScan ? <Button icon={QrCode} label="Scan the QR code at reception" onPress={onScan} size="hero" /> : null}
+        {onTypeCode ? (
+          <Button
+            icon={Keyboard}
+            label={onScan ? "Type the code instead" : "Type the check-in code"}
+            onPress={onTypeCode}
+            size="hero"
+            variant={onScan ? "secondary" : "primary"}
+          />
         ) : null}
+        <Text tone="muted" variant="caption">
+          Can&apos;t find the poster, or no signal? Ask at the reception desk.
+        </Text>
       </Card>
     );
   }
 
-  const checkIn = checkInWindow(visit.startsAt, visit.endsAt, opensMinutes);
-  const today = isSameDay(parseISO(visit.startsAt), new Date());
-  if (checkIn === "open") {
+  if (checkInState === "not-open" && (today || !compact)) {
     return (
-      <Card style={{ gap: 10 }}>
-        <Text className="text-base font-semibold text-ink">Arrived at the hospital?</Text>
-        <Text className="text-sm text-ink-muted">
-          Check in to join the queue. Patients are seen in order of arrival.
+      <View className="gap-1 rounded-card bg-primary-tint p-4">
+        <Text bold tone="primary" variant="body-lg">
+          Check-in opens at {format(opensAt, "h:mm a")}
+          {today ? "" : ` on ${format(opensAt, "EEEE d MMMM")}`}
         </Text>
-        <Pressable
-          accessibilityHint="Scan the code at reception or type it"
-          accessibilityLabel="Check in"
-          accessibilityRole="button"
-          className="min-h-12 flex-row items-center justify-center gap-2 rounded-xl bg-primary px-4 web:hover:opacity-90 active:opacity-80"
-          onPress={onCheckIn}
-        >
-          <QrCode color={colors.surface} size={20} />
-          <Text className="text-base font-semibold text-surface">Check in</Text>
-        </Pressable>
-      </Card>
-    );
-  }
-  if (checkIn === "not-open" && today && !compact) {
-    const opensAt = new Date(parseISO(visit.startsAt).getTime() - opensMinutes * 60_000);
-    return (
-      <Card style={{ gap: 4 }}>
-        <Text className="text-sm text-ink">
-          Check-in opens at {format(opensAt, "h:mm a")}. Scan the code at reception when you arrive.
-        </Text>
-      </Card>
+        <Text variant="body">Scan the QR code at reception when you arrive.</Text>
+      </View>
     );
   }
   return null;

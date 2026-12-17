@@ -1,5 +1,7 @@
-import { CalendarDays, House, UserRound } from "lucide-react-native";
+import { CalendarDays, House, QrCode, UserRound } from "lucide-react-native";
 import { Tabs } from "expo-router";
+
+import { tabBarOptions } from "@/lib/navigation-theme";
 
 /**
  * The patient's main sections. Booking and visit details open on the stack
@@ -8,7 +10,7 @@ import { Tabs } from "expo-router";
  */
 export default function PatientTabsLayout() {
   return (
-    <Tabs backBehavior="history" screenOptions={{ headerShown: false }}>
+    <Tabs backBehavior="history" screenOptions={{ headerShown: false, ...tabBarOptions }}>
       <Tabs.Screen
         name="index"
         options={{
@@ -19,8 +21,15 @@ export default function PatientTabsLayout() {
       <Tabs.Screen
         name="visits"
         options={{
-          title: "My Visits",
+          title: "My visits",
           tabBarIcon: ({ color, size }) => <CalendarDays color={color} size={size} />,
+        }}
+      />
+      <Tabs.Screen
+        name="today"
+        options={{
+          title: "Check in",
+          tabBarIcon: ({ color, size }) => <QrCode color={color} size={size} />,
         }}
       />
       <Tabs.Screen

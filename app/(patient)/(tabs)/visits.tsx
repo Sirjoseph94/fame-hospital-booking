@@ -11,7 +11,6 @@ import { isPast, parseISO } from "date-fns";
 import { router } from "expo-router";
 
 import { RefreshErrorNotice } from "@/components/ui/refresh-error-notice";
-import { CheckInSheet } from "@/components/patient/check-in-sheet";
 import { MoveSessionSheet } from "@/components/patient/move-session-sheet";
 import { QueueStatusCard } from "@/components/patient/queue-status-card";
 import { WaitlistCard } from "@/components/patient/waitlist-card";
@@ -71,7 +70,6 @@ export default function PatientVisitsScreen() {
     null,
   );
   const [cancelBanner, setCancelBanner] = useState<string | null>(null);
-  const [checkInTarget, setCheckInTarget] = useState<EnrichedVisit | null>(null);
   // Re-render every minute so visits move to Past when their session ends.
   useNow(60_000);
 
@@ -296,7 +294,7 @@ export default function PatientVisitsScreen() {
                       compact
                       room={visit.room}
                       visit={{ ...visit, startsAt: visit.startsAt!, endsAt: visit.endsAt! }}
-                      onCheckIn={() => setCheckInTarget(visit)}
+                      onCheckIn={() => router.push({ pathname: "/visit/[id]", params: { id: visit.id } })}
                     />
                   ) : null}
                   {visit.status === "upcoming" && activeTab === "upcoming" && !visit.checkedInAt ? (
@@ -330,19 +328,6 @@ export default function PatientVisitsScreen() {
           )}
         </ScrollView>
       )}
-
-      {checkInTarget ? (
-        <CheckInSheet
-          key={checkInTarget.id}
-          appointmentId={checkInTarget.id}
-          doctorName={checkInTarget.doctorName}
-          patientName={checkInTarget.beneficiaryName}
-          onCheckedIn={({ queueNumber }) => setCancelBanner(`Checked in. Your number is ${queueNumber}.`)}
-          onOpenChange={(open) => {
-            if (!open) setCheckInTarget(null);
-          }}
-        />
-      ) : null}
 
       {rescheduleTarget ? (
         <MoveSessionSheet
