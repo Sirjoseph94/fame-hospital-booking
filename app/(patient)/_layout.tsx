@@ -1,6 +1,7 @@
 import { Stack } from "expo-router";
 
 import { RoleGuard } from "@/components/role-guard";
+import { colors } from "@/lib/theme-colors";
 
 /**
  * Patient: the tab sections at the bottom of the stack, with the booking
@@ -10,10 +11,11 @@ import { RoleGuard } from "@/components/role-guard";
 export default function PatientLayout() {
   return (
     <RoleGuard role="patient">
-      <Stack screenOptions={{ headerShown: false }}>
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.paper } }}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="book" />
         <Stack.Screen name="visit" />
+        <Stack.Screen name="waitlist/[id]" />
       </Stack>
     </RoleGuard>
   );

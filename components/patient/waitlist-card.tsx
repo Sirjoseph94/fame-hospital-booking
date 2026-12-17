@@ -1,10 +1,14 @@
-import { AccessibilityInfo, Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
+import { router } from "expo-router";
+import { ChevronRight } from "lucide-react-native";
 
 import { Card } from "@/components/ui/card";
-import { confirmAsync, showAlert } from "@/lib/confirm";
-import { useLeaveWaitlist, useMyWaitlist } from "@/lib/queries/visit-flow";
-import { SchedulingError } from "@/lib/services/scheduling";
+import { focusRing } from "@/components/ui/focus-ring";
+import { StatusChip } from "@/components/ui/status-chip";
+import { Text } from "@/components/ui/text";
+import { useMyWaitlist } from "@/lib/queries/visit-flow";
 import { formatSessionWhen } from "@/lib/session-groups";
+import { colors } from "@/lib/theme-colors";
 
 interface WaitlistCardProps {
   userId: string;
@@ -12,67 +16,50 @@ interface WaitlistCardProps {
   patientName: (beneficiaryId: string) => string;
 }
 
-/** My Visits: sessions the patient is waiting for a place in. */
+export function waitlistPositionLabel(position: number): string {
+  return position === 1 ? "Next in line for a place" : `Number ${position} on the waitlist`;
+}
+
+/** My Visits: sessions the patient is waiting for a place in. Each opens its waitlist detail. */
 export function WaitlistCard({ userId, doctorName, patientName }: WaitlistCardProps) {
   const waitlistQuery = useMyWaitlist(userId);
-  const leave = useLeaveWaitlist();
   const entries = waitlistQuery.data ?? [];
   if (entries.length === 0) {
     return null;
   }
 
-  const leaveEntry = async (entryId: string, label: string) => {
-    const confirmed = await confirmAsync({
-      title: "Leave the waitlist?",
-      message: `You won't be booked into ${label} if a place frees up.`,
-      confirmText: "Leave waitlist",
-      cancelText: "Stay on it",
-      destructive: true,
-    });
-    if (!confirmed) return;
-    try {
-      await leave.mutateAsync(entryId);
-      AccessibilityInfo.announceForAccessibility("Left the waitlist.");
-    } catch (cause) {
-      showAlert("Could not leave the waitlist", cause instanceof SchedulingError ? cause.message : "Try again.");
-    }
-  };
-
   return (
-    <Card style={{ gap: 10 }}>
-      <View className="gap-0.5">
-        <Text accessibilityRole="header" className="text-base font-semibold text-ink">
-          Waitlists
-        </Text>
-        <Text className="text-sm text-ink-muted">
-          If a place frees up you&apos;re booked automatically and we&apos;ll tell you.
-        </Text>
-      </View>
+    <Card className="gap-1">
+      <Text accessibilityRole="header" bold variant="body-lg">
+        Waitlists
+      </Text>
+      <Text tone="muted" variant="body">
+        If a place frees up, you&apos;re booked automatically and we&apos;ll let you know.
+      </Text>
       {entries.map((entry) => {
         const when = formatSessionWhen(entry);
         const doctor = doctorName(entry.doctorId);
+        const position = waitlistPositionLabel(entry.position);
         return (
-          <View key={entry.id} className="flex-row items-center gap-3 border-t border-surface-muted pt-3">
-            <View className="min-w-0 flex-1 gap-0.5">
-              <Text className="text-sm font-semibold text-ink">
+          <Pressable
+            key={entry.id}
+            accessibilityHint="Opens the waitlist details"
+            accessibilityLabel={`${patientName(entry.beneficiaryId)} with ${doctor}, ${when}. ${position}.`}
+            accessibilityRole="button"
+            className={`min-h-select flex-row items-center gap-3 border-t border-divider py-3 active:bg-primary-tint ${focusRing}`}
+            onPress={() => router.push({ pathname: "/waitlist/[id]", params: { id: entry.id } })}
+          >
+            <View className="min-w-0 flex-1 gap-1">
+              <Text bold variant="body">
                 {patientName(entry.beneficiaryId)} · {doctor}
               </Text>
-              <Text className="text-sm text-ink-muted">{when}</Text>
-              <Text className="text-xs font-medium text-primary">
-                {entry.position === 1 ? "Next in line for a place" : `Number ${entry.position} on the waitlist`}
+              <Text tone="muted" variant="body">
+                {when}
               </Text>
+              <StatusChip label={position} status="waitlisted" />
             </View>
-            <Pressable
-              accessibilityLabel={`Leave the waitlist for ${doctor}, ${when}`}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: leave.isPending }}
-              className="min-h-11 justify-center rounded-lg border border-ink-muted px-3 web:hover:opacity-90 active:opacity-80"
-              disabled={leave.isPending}
-              onPress={() => void leaveEntry(entry.id, `${doctor}'s session`)}
-            >
-              <Text className="text-sm font-semibold text-ink">Leave</Text>
-            </Pressable>
-          </View>
+            <ChevronRight color={colors["ink-muted"]} size={22} />
+          </Pressable>
         );
       })}
     </Card>
