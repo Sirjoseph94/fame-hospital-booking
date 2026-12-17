@@ -1,4 +1,4 @@
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import {
   useController,
   type Control,
@@ -7,6 +7,7 @@ import {
 } from "react-hook-form";
 
 import { FieldError } from "@/components/ui/field-error";
+import { Text } from "@/components/ui/text";
 import {
   FormTextInput,
   type FormTextInputProps,
@@ -41,13 +42,12 @@ export function FormTextField<T extends FieldValues>({
 
   return (
     <View className={compact ? "gap-1" : "gap-2"}>
-      <Text
-        className={compact ? "text-sm font-medium text-ink" : "font-medium text-ink"}
-      >
+      <Text bold variant={compact ? "body" : "body-lg"}>
         {label}
       </Text>
       <FormTextInput
         accessibilityLabel={accessibilityLabel ?? label}
+        invalid={Boolean(fieldState.error)}
         onBlur={field.onBlur}
         onChangeText={field.onChange}
         value={field.value ?? ""}

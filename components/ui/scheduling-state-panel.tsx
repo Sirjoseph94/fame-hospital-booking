@@ -1,6 +1,4 @@
-import { Pressable, Text, View } from "react-native";
-
-import { Card } from "@/components/ui/card";
+import { ErrorState } from "@/components/ui/error-state";
 import {
   schedulingErrorRepickLabel,
   schedulingErrorShowsRepick,
@@ -14,59 +12,29 @@ interface SchedulingStatePanelProps {
   onRetry?: () => void;
   onRepick?: () => void;
   compact?: boolean;
+  title?: string;
 }
 
+/** ErrorState that offers retry / repick depending on the scheduling error code. */
 export function SchedulingStatePanel({
   message,
   code,
   onRetry,
   onRepick,
   compact = false,
+  title,
 }: SchedulingStatePanelProps) {
-  const showRetry =
-    Boolean(onRetry) &&
-    (code === undefined || schedulingErrorShowsRetry(code));
-  const showRepick =
-    Boolean(onRepick) &&
-    (code === undefined || schedulingErrorShowsRepick(code));
+  const showRetry = Boolean(onRetry) && (code === undefined || schedulingErrorShowsRetry(code));
+  const showRepick = Boolean(onRepick) && (code === undefined || schedulingErrorShowsRepick(code));
 
-  const body = (
-    <View className="gap-3">
-      <Text accessibilityLiveRegion="assertive" className="text-base text-ink">
-        {message}
-      </Text>
-      <View className="flex-row flex-wrap gap-2">
-        {showRetry && onRetry ? (
-          <Pressable
-            accessibilityLabel="Retry"
-            accessibilityRole="button"
-            className="min-h-12 flex-1 items-center justify-center rounded-xl bg-primary px-4 web:hover:opacity-90"
-            onPress={onRetry}
-          >
-            <Text className="font-semibold text-surface">Retry</Text>
-          </Pressable>
-        ) : null}
-        {showRepick && onRepick ? (
-          <Pressable
-            accessibilityLabel={
-              code ? schedulingErrorRepickLabel(code) : "Choose another session"
-            }
-            accessibilityRole="button"
-            className="min-h-12 flex-1 items-center justify-center rounded-xl border border-primary px-4 web:hover:opacity-90"
-            onPress={onRepick}
-          >
-            <Text className="font-semibold text-primary">
-              {code ? schedulingErrorRepickLabel(code) : "Choose another session"}
-            </Text>
-          </Pressable>
-        ) : null}
-      </View>
-    </View>
+  return (
+    <ErrorState
+      bare={compact}
+      message={message}
+      onRetry={showRetry ? onRetry : undefined}
+      onSecondary={showRepick ? onRepick : undefined}
+      secondaryLabel={code ? schedulingErrorRepickLabel(code) : "Choose another session"}
+      title={title}
+    />
   );
-
-  if (compact) {
-    return body;
-  }
-
-  return <Card>{body}</Card>;
 }

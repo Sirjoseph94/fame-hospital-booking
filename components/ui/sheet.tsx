@@ -4,15 +4,14 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  Text,
   useWindowDimensions,
   View,
 } from "react-native";
-import { X } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { focusRing } from "@/components/ui/focus-ring";
+import { Text } from "@/components/ui/text";
 import { breakpoints } from "@/lib/platform";
-import { colors } from "@/lib/theme-colors";
 
 import type { SheetProps } from "./sheet.types";
 
@@ -29,20 +28,22 @@ export function afterSheetCloses(next: () => void): void {
 
 function SheetHeader({ title, onClose, showHandle }: { title: string; onClose: () => void; showHandle: boolean }) {
   return (
-    <View className="px-4 pt-2">
-      {showHandle ? <View className="mb-2 h-1 w-10 self-center rounded-full bg-ink-muted/40" /> : null}
-      <View className="flex-row items-center gap-2">
-        <Text accessibilityRole="header" className="min-w-0 flex-1 text-lg font-bold text-ink" numberOfLines={2}>
+    <View className="px-5 pt-2">
+      {showHandle ? <View className="mb-3 h-1.5 w-12 self-center rounded-full bg-line-strong" /> : null}
+      <View className="flex-row items-start gap-2">
+        <Text accessibilityRole="header" className="min-w-0 flex-1 pt-2" variant="sheet-title">
           {title}
         </Text>
         <Pressable
           accessibilityLabel="Close"
           accessibilityRole="button"
-          className="h-12 w-12 items-center justify-center rounded-full web:hover:bg-surface-muted active:opacity-70"
+          className={`min-h-icon justify-center rounded-control px-3 active:bg-primary-tint ${focusRing}`}
           hitSlop={4}
           onPress={onClose}
         >
-          <X color={colors.ink} size={22} />
+          <Text bold tone="primary" variant="body">
+            Close
+          </Text>
         </Pressable>
       </View>
     </View>
@@ -75,7 +76,7 @@ export function Sheet({ open, onOpenChange, title, accessibilityLabel, children 
           <KeyboardAvoidingView behavior="padding" className="flex-1">
             <ScrollView
               automaticallyAdjustKeyboardInsets
-              contentContainerClassName="gap-3 px-4 pt-2"
+              contentContainerClassName="gap-4 px-5 pt-3"
               contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
               keyboardDismissMode="interactive"
               keyboardShouldPersistTaps="handled"
@@ -106,22 +107,19 @@ export function Sheet({ open, onOpenChange, title, accessibilityLabel, children 
         <Pressable
           accessibilityLabel="Close"
           accessibilityRole="button"
-          className="absolute inset-0 bg-ink/40 web:cursor-default"
+          className="absolute inset-0 bg-ink/50 web:cursor-default"
           onPress={close}
         />
         <View
           accessibilityLabel={accessibilityLabel ?? title}
           accessibilityViewIsModal
           aria-modal
-          className={centred ? "w-full max-w-lg rounded-2xl bg-surface" : "w-full rounded-t-2xl bg-surface"}
+          className={centred ? "w-full max-w-patient rounded-sheet bg-surface" : "w-full rounded-t-sheet bg-surface"}
           role="dialog"
           style={{ maxHeight: height * (centred ? 0.85 : 0.9), paddingBottom: centred ? 8 : insets.bottom }}
         >
           <SheetHeader onClose={close} showHandle={!centred} title={title} />
-          <ScrollView
-            contentContainerClassName="gap-3 px-4 pb-6 pt-2"
-            keyboardShouldPersistTaps="handled"
-          >
+          <ScrollView contentContainerClassName="gap-4 px-5 pb-6 pt-3" keyboardShouldPersistTaps="handled">
             {children}
           </ScrollView>
         </View>
