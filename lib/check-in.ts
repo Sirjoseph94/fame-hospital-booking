@@ -37,6 +37,11 @@ export function checkInWindow(
   return "open";
 }
 
+/** When check-in opens for a session (`opensMinutes` before it starts). */
+export function checkInOpensAt(startsAt: string, opensMinutes: number): Date {
+  return new Date(parseISO(startsAt).getTime() - opensMinutes * 60_000);
+}
+
 /** Printable A4 poster for reception (used with expo-print). */
 export function checkInPosterHtml(options: {
   hospitalName: string;

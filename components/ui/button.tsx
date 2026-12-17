@@ -5,7 +5,7 @@ import { focusRing } from "@/components/ui/focus-ring";
 import { Text } from "@/components/ui/text";
 import { colors } from "@/lib/theme-colors";
 
-export type ButtonVariant = "primary" | "secondary" | "danger" | "ghost";
+export type ButtonVariant = "primary" | "secondary" | "danger" | "danger-outline" | "ghost";
 export type ButtonSize = "hero" | "regular" | "compact";
 
 interface IconProps {
@@ -31,6 +31,7 @@ const containerByVariant: Record<ButtonVariant, string> = {
   primary: "bg-primary active:bg-primary-dark",
   secondary: "border-2 border-primary bg-surface active:bg-primary-tint",
   danger: "bg-danger active:opacity-80",
+  "danger-outline": "border-2 border-danger bg-surface active:bg-divider",
   ghost: "bg-transparent active:bg-primary-tint",
 };
 
@@ -38,6 +39,7 @@ const disabledContainerByVariant: Record<ButtonVariant, string> = {
   primary: "bg-line-strong",
   secondary: "border-2 border-line-strong bg-surface",
   danger: "bg-line-strong",
+  "danger-outline": "border-2 border-line-strong bg-surface",
   ghost: "bg-transparent",
 };
 
@@ -45,16 +47,24 @@ const textToneByVariant = {
   primary: "inverse",
   secondary: "primary",
   danger: "inverse",
+  "danger-outline": "danger",
   ghost: "primary",
 } as const;
 
 const heightBySize: Record<ButtonSize, Record<ButtonVariant, string>> = {
-  hero: { primary: "min-h-hero", secondary: "min-h-hero", danger: "min-h-hero", ghost: "min-h-hero" },
-  regular: { primary: "min-h-button", secondary: "min-h-secondary", danger: "min-h-button", ghost: "min-h-target" },
+  hero: { primary: "min-h-hero", secondary: "min-h-hero", danger: "min-h-hero", "danger-outline": "min-h-hero", ghost: "min-h-hero" },
+  regular: {
+    primary: "min-h-button",
+    secondary: "min-h-secondary",
+    danger: "min-h-button",
+    "danger-outline": "min-h-secondary",
+    ghost: "min-h-target",
+  },
   compact: {
     primary: "min-h-compact-button",
     secondary: "min-h-compact-button",
     danger: "min-h-compact-button",
+    "danger-outline": "min-h-compact-button",
     ghost: "min-h-target",
   },
 };
@@ -84,7 +94,9 @@ export function Button({
       ? colors["ink-muted"]
       : variant === "primary" || variant === "danger"
         ? colors.surface
-        : colors.primary;
+        : variant === "danger-outline"
+          ? colors.danger
+          : colors.primary;
 
   return (
     <Pressable
