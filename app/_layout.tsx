@@ -2,7 +2,7 @@ import "../global.css";
 
 import { Stack, type ErrorBoundaryProps } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { Pressable, Text, View } from "react-native";
+import { View } from "react-native";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { ObserveRoot, useObserve } from "expo-observe";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -13,33 +13,28 @@ import {
 } from "react-native-safe-area-context";
 import { useEffect, type PropsWithChildren } from "react";
 
+import {
+  AtkinsonHyperlegible_400Regular,
+  AtkinsonHyperlegible_700Bold,
+  useFonts,
+} from "@expo-google-fonts/atkinson-hyperlegible";
+
 import { AuthBootstrap } from "@/components/auth-bootstrap";
 import { OfflineBanner } from "@/components/offline-banner";
+import { ErrorState } from "@/components/ui/error-state";
+import { ToastProvider } from "@/components/ui/toast";
 import { queryClient } from "@/lib/query/client";
 import { useSessionStore } from "@/lib/stores/session";
 
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   return (
-    <View className="flex-1 items-center justify-center gap-4 bg-surface px-6">
-      <Text accessibilityRole="header" className="text-xl font-bold text-ink">
-        Something went wrong
-      </Text>
-      <Text className="text-center text-base text-ink-muted">
-        An unexpected error occurred. Please try again.
-      </Text>
-      {__DEV__ ? (
-        <Text className="text-center text-xs text-ink-muted" selectable>
-          {error.message}
-        </Text>
-      ) : null}
-      <Pressable
-        accessibilityLabel="Try again"
-        accessibilityRole="button"
-        className="min-h-12 justify-center rounded-xl bg-primary px-5 web:hover:opacity-90"
-        onPress={() => void retry()}
-      >
-        <Text className="text-base font-semibold text-white">Try again</Text>
-      </Pressable>
+    <View className="flex-1 justify-center bg-paper px-6">
+      <View className="w-full max-w-patient self-center">
+        <ErrorState
+          message={__DEV__ ? error.message : "The app hit a problem it couldn't recover from. Try again; your bookings are safe."}
+          onRetry={() => void retry()}
+        />
+      </View>
     </View>
   );
 }
@@ -54,7 +49,7 @@ function SafeAreaFrame({ children }: PropsWithChildren) {
   const insets = useSafeAreaInsets();
   return (
     <View
-      className="flex-1 bg-surface-muted"
+      className="flex-1 bg-paper"
       style={{ paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }}
     >
       <SafeAreaInsetsContext.Provider value={{ ...insets, top: 0, left: 0, right: 0 }}>
@@ -82,6 +77,15 @@ function ObserveInteractive() {
 }
 
 function RootLayout() {
+  const [fontsLoaded, fontError] = useFonts({
+    AtkinsonHyperlegible_400Regular,
+    AtkinsonHyperlegible_700Bold,
+  });
+  // A failed font load falls back to the system font rather than a blank app.
+  if (!fontsLoaded && !fontError) {
+    return null;
+  }
+
   return (
     <QueryClientProvider client={queryClient}>
       <GestureHandlerRootView className="flex-1">
@@ -89,21 +93,23 @@ function RootLayout() {
           <AuthBootstrap>
             <ObserveInteractive />
             <StatusBar style="dark" />
-            <SafeAreaFrame>
-              <OfflineBanner />
-              <Stack screenOptions={{ headerShown: false }}>
-                <Stack.Screen name="(auth)" />
-                <Stack.Screen name="(patient)" />
-                <Stack.Screen name="(doctor)" />
-                <Stack.Screen name="(admin)" />
-                <Stack.Screen name="privacy" />
-                <Stack.Screen name="terms" />
-                <Stack.Screen name="delete-account" />
-                <Stack.Screen name="about" />
-                <Stack.Screen name="check-in" />
-                <Stack.Screen name="dev" />
-              </Stack>
-            </SafeAreaFrame>
+            <ToastProvider>
+              <SafeAreaFrame>
+                <OfflineBanner />
+                <Stack screenOptions={{ headerShown: false }}>
+                  <Stack.Screen name="(auth)" />
+                  <Stack.Screen name="(patient)" />
+                  <Stack.Screen name="(doctor)" />
+                  <Stack.Screen name="(admin)" />
+                  <Stack.Screen name="privacy" />
+                  <Stack.Screen name="terms" />
+                  <Stack.Screen name="delete-account" />
+                  <Stack.Screen name="about" />
+                  <Stack.Screen name="check-in" />
+                  <Stack.Screen name="dev" />
+                </Stack>
+              </SafeAreaFrame>
+            </ToastProvider>
           </AuthBootstrap>
         </SafeAreaProvider>
       </GestureHandlerRootView>
