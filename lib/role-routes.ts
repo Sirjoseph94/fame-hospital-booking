@@ -5,5 +5,5 @@ import type { Role } from "@/types/scheduling";
 export const roleHomeRoutes: Record<Role, Href> = {
   patient: "/",
   doctor: "/agenda",
-  admin: "/roster",
+  admin: "/today",
 };

@@ -49,7 +49,7 @@ export default function AdminDoctorScheduleScreen() {
         <DoctorSchedulePanel
           doctorId={doctorId}
           header={doctor ? <DoctorDetailsCard key={doctor.id} doctor={doctor} /> : null}
-          intro="Hospital admin: add or cancel this doctor's clinic sessions and control whether they accept new bookings."
+          intro="Hospital admin: add or cancel this doctor's sessions and control whether they accept new bookings."
         />
       )}
     </View>

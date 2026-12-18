@@ -6,12 +6,14 @@ import { ChevronLeft, ChevronRight, ListOrdered } from "lucide-react-native";
 
 import { CapacityBar } from "@/components/admin/capacity-bar";
 import { SessionProgressChips, sumProgress } from "@/components/admin/session-progress-chips";
-import { ShellHeader } from "@/components/shell-header";
+import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { RefreshErrorNotice } from "@/components/ui/refresh-error-notice";
 import { SchedulingStatePanel } from "@/components/ui/scheduling-state-panel";
 import { ScreenLoadingSkeleton, VisitListSkeleton } from "@/components/ui/skeleton";
+import { sessionRunState } from "@/lib/admin-sessions";
+import { useHospitalClock } from "@/lib/hooks/use-hospital-clock";
 import { useCapacity } from "@/lib/queries/sessions";
 import { useSessionProgress } from "@/lib/queries/visit-flow";
 import { queryKeys } from "@/lib/query/keys";
@@ -21,15 +23,16 @@ import { formatSessionTimes } from "@/lib/session-groups";
 import { colors } from "@/lib/theme-colors";
 
 function loadErrorMessage(cause: unknown): string {
-  return cause instanceof SchedulingError ? cause.message : "Could not load clinics.";
+  return cause instanceof SchedulingError ? cause.message : "Could not load the sessions.";
 }
 
-/** Admin: each doctor's clinics on a day, how full they are and how they're going. */
-export default function AdminClinicsScreen() {
+/** Admin home: each doctor's sessions on a day, how full they are and how they're going. */
+export default function AdminTodayScreen() {
   const [day, setDay] = useState(() => startOfDay(new Date()));
   const dateYmd = format(day, "yyyy-MM-dd");
   const today = isToday(day);
   const [userRefreshing, setUserRefreshing] = useState(false);
+  const { now: hospitalNow } = useHospitalClock();
 
   const capacityQuery = useCapacity(dateYmd);
   const progressQuery = useSessionProgress(dateYmd, { live: today });
@@ -62,9 +65,9 @@ export default function AdminClinicsScreen() {
 
   return (
     <View className="flex-1 bg-surface-muted">
-      <ShellHeader title="Clinics" />
+      <AdminPageHeader inset title={today ? "Today's sessions" : "Sessions"} />
 
-      <View className="flex-row items-center justify-between px-4 pb-2">
+      <View className="w-full max-w-admin flex-row items-center justify-between self-center px-4 pb-2 md:px-8">
         <Pressable
           accessibilityLabel="Previous day"
           accessibilityRole="button"
@@ -108,7 +111,7 @@ export default function AdminClinicsScreen() {
         </View>
       ) : (
         <ScrollView
-          contentContainerClassName="gap-4 px-4 pb-8 pt-2"
+          contentContainerClassName="w-full max-w-admin gap-4 self-center px-4 pb-8 pt-2 md:px-8"
           contentInsetAdjustmentBehavior="automatic"
           refreshControl={<RefreshControl refreshing={userRefreshing} onRefresh={() => void refresh()} />}
         >
@@ -139,10 +142,15 @@ export default function AdminClinicsScreen() {
                   ) : null}
                 </View>
                 {row.sessions.length === 0 ? (
-                  <Text className="text-sm text-ink-muted">No clinic this day.</Text>
+                  <Text className="text-sm text-ink-muted">No sessions this day.</Text>
                 ) : (
                   row.sessions.map((session) => {
                     const progress = progressById.get(session.sessionId);
+                    const running =
+                      sessionRunState(
+                        { status: session.cancelled ? "cancelled" : "scheduled", startsAt: session.startsAt, endsAt: session.endsAt },
+                        hospitalNow,
+                      ) === "running";
                     return (
                       <View key={session.sessionId} className="gap-2 border-t border-surface-muted pt-3">
                         <View className="flex-row items-center justify-between gap-2">
@@ -152,15 +160,19 @@ export default function AdminClinicsScreen() {
                           </Text>
                           {!session.cancelled ? (
                             <Pressable
-                              accessibilityLabel={`Open queue for ${row.doctorName}, ${formatSessionTimes(session)}`}
+                              accessibilityLabel={`${running ? "Open reception queue" : "Open queue"} for ${row.doctorName}, ${formatSessionTimes(session)}`}
                               accessibilityRole="button"
                               className="min-h-11 flex-row items-center gap-1 rounded-lg px-2 web:hover:bg-surface-muted active:opacity-70"
                               onPress={() =>
-                                router.push({ pathname: "/session/[id]", params: { id: session.sessionId } })
+                                running
+                                  ? router.push({ pathname: "/reception", params: { session: session.sessionId } })
+                                  : router.push({ pathname: "/session/[id]", params: { id: session.sessionId } })
                               }
                             >
                               <ListOrdered color={colors.primary} size={18} />
-                              <Text className="text-sm font-semibold text-primary">Open queue</Text>
+                              <Text className="text-sm font-semibold text-primary">
+                                {running ? "Open reception queue" : "Open queue"}
+                              </Text>
                             </Pressable>
                           ) : null}
                         </View>

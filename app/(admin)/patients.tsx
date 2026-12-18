@@ -3,7 +3,7 @@ import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native"
 import { router } from "expo-router";
 import { format, parseISO } from "date-fns";
 
-import { ShellHeader } from "@/components/shell-header";
+import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FormTextInput } from "@/components/ui/form-text-input";
@@ -37,8 +37,8 @@ export default function AdminPatientsScreen() {
 
   return (
     <View className="flex-1 bg-surface-muted">
-      <ShellHeader title="Patients" />
-      <View className="gap-2 px-4 pb-3">
+      <AdminPageHeader inset title="Patients" />
+      <View className="w-full max-w-admin gap-2 self-center px-4 pb-3 md:px-8">
         <FormTextInput
           accessibilityLabel="Search patients"
           autoCapitalize="none"
@@ -52,7 +52,7 @@ export default function AdminPatientsScreen() {
         </Text>
       </View>
       <ScrollView
-        contentContainerClassName="gap-3 px-4 pb-8"
+        contentContainerClassName="w-full max-w-admin gap-3 self-center px-4 pb-8 md:px-8"
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={userRefreshing} onRefresh={() => void refresh()} />}

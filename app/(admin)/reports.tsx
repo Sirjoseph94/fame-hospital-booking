@@ -2,13 +2,12 @@ import { useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { format, parseISO, subDays } from "date-fns";
 
-import { ShellHeader } from "@/components/shell-header";
+import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { RefreshErrorNotice } from "@/components/ui/refresh-error-notice";
 import { SchedulingStatePanel } from "@/components/ui/scheduling-state-panel";
 import { ScreenLoadingSkeleton, VisitListSkeleton } from "@/components/ui/skeleton";
-import { useAdminBack } from "@/lib/hooks/use-admin-back";
 import { useBreakpoint } from "@/lib/platform";
 import { useVisitReport } from "@/lib/queries/visit-flow";
 import { noShowRate, type VisitReport } from "@/lib/services/reports";
@@ -76,7 +75,6 @@ function DayBars({ days }: { days: VisitReport["days"] }) {
 
 /** Admin: attendance, no-shows and waiting times. */
 export default function AdminReportsScreen() {
-  const onBack = useAdminBack();
   const isWide = useBreakpoint() !== "phone";
   const [rangeDays, setRangeDays] = useState<number>(30);
   const [refreshing, setRefreshing] = useState(false);
@@ -103,7 +101,7 @@ export default function AdminReportsScreen() {
 
   return (
     <View className="flex-1 bg-surface-muted">
-      <ShellHeader onBack={onBack} title="Reports" />
+      <AdminPageHeader inset title="Reports" />
       <View accessibilityRole="tablist" className="flex-row gap-2 px-4 pb-2">
         {RANGES.map((range) => {
           const selected = range.days === rangeDays;
@@ -140,13 +138,13 @@ export default function AdminReportsScreen() {
         </View>
       ) : report ? (
         <ScrollView
-          contentContainerClassName="gap-4 px-4 pb-8 pt-2"
+          contentContainerClassName="w-full max-w-admin gap-4 self-center px-4 pb-8 pt-2 md:px-8"
           contentInsetAdjustmentBehavior="automatic"
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
         >
           <RefreshErrorNotice message={reportQuery.isError ? "Could not refresh the report." : null} />
           <Text className="px-1 text-sm text-ink-muted">
-            {format(parseISO(fromYmd), "d MMM")} – {format(parseISO(toYmd), "d MMM yyyy")}, by visit date. Clinic-session bookings only.
+            {format(parseISO(fromYmd), "d MMM")} – {format(parseISO(toYmd), "d MMM yyyy")}, by visit date. Session bookings only.
           </Text>
 
           {report.totals.booked + report.totals.cancelled === 0 ? (

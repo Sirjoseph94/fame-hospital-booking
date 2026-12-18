@@ -8,7 +8,7 @@ import {
 } from "react-native";
 
 import { MoveSessionSheet } from "@/components/patient/move-session-sheet";
-import { ShellHeader } from "@/components/shell-header";
+import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SchedulingStatePanel } from "@/components/ui/scheduling-state-panel";
@@ -105,7 +105,7 @@ export default function AdminAppointmentsScreen() {
 
   return (
     <View className="flex-1 bg-surface-muted">
-      <ShellHeader title="Appointments" />
+      <AdminPageHeader inset title="Appointments" />
 
       {appointmentsQuery.isPending ? (
         <ScreenLoadingSkeleton>
@@ -120,7 +120,7 @@ export default function AdminAppointmentsScreen() {
         </View>
       ) : (
         <ScrollView
-          contentContainerClassName="gap-3 px-4 pb-8 pt-2"
+          contentContainerClassName="w-full max-w-admin gap-3 self-center px-4 pb-8 pt-2 md:px-8"
           contentInsetAdjustmentBehavior="automatic"
           refreshControl={
             <RefreshControl

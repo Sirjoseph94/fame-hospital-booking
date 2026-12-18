@@ -9,7 +9,7 @@ import {
 } from "react-native";
 import { addDays, format, parseISO } from "date-fns";
 import { router } from "expo-router";
-import { ShellHeader } from "@/components/shell-header";
+import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { Card } from "@/components/ui/card";
 import { FieldError } from "@/components/ui/field-error";
 import { FormTextInput } from "@/components/ui/form-text-input";
@@ -238,7 +238,7 @@ export default function AdminRosterScreen() {
 
   return (
     <View className="flex-1 bg-surface-muted">
-      <ShellHeader title="Doctor roster" />
+      <AdminPageHeader inset title="Roster" />
 
       {isPending ? (
         <ScreenLoadingSkeleton>
@@ -254,7 +254,7 @@ export default function AdminRosterScreen() {
         </View>
       ) : (
         <ScrollView
-          contentContainerClassName="gap-4 px-4 pb-8 pt-2"
+          contentContainerClassName="w-full max-w-admin gap-4 self-center px-4 pb-8 pt-2 md:px-8"
           contentInsetAdjustmentBehavior="automatic"
           refreshControl={
             <RefreshControl

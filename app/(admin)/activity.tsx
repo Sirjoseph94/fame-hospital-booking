@@ -3,13 +3,12 @@ import { RefreshControl, ScrollView, Text, View } from "react-native";
 import { format, parseISO } from "date-fns";
 
 import { FailedMessagesCard } from "@/components/admin/failed-messages-card";
-import { ShellHeader } from "@/components/shell-header";
+import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { RefreshErrorNotice } from "@/components/ui/refresh-error-notice";
 import { SchedulingStatePanel } from "@/components/ui/scheduling-state-panel";
 import { ScreenLoadingSkeleton, VisitListSkeleton } from "@/components/ui/skeleton";
-import { useAdminBack } from "@/lib/hooks/use-admin-back";
 import { useAuditLog } from "@/lib/queries/audit";
 import { useFailedDeliveries } from "@/lib/queries/deliveries";
 import { queryKeys } from "@/lib/query/keys";
@@ -25,7 +24,6 @@ export default function AdminActivityScreen() {
   const auditQuery = useAuditLog();
   const failedQuery = useFailedDeliveries();
   const [userRefreshing, setUserRefreshing] = useState(false);
-  const onBack = useAdminBack();
   useRefreshOnFocus([queryKeys.auditLog, queryKeys.failedDeliveries]);
 
   const entries = auditQuery.data;
@@ -41,7 +39,7 @@ export default function AdminActivityScreen() {
 
   return (
     <View className="flex-1 bg-surface-muted">
-      <ShellHeader onBack={onBack} title="Activity" />
+      <AdminPageHeader inset title="Activity" />
       {auditQuery.isPending ? (
         <ScreenLoadingSkeleton>
           <VisitListSkeleton count={4} />
@@ -55,7 +53,7 @@ export default function AdminActivityScreen() {
         </View>
       ) : (
         <ScrollView
-          contentContainerClassName="gap-3 px-4 pb-8 pt-2"
+          contentContainerClassName="w-full max-w-admin gap-3 self-center px-4 pb-8 pt-2 md:px-8"
           contentInsetAdjustmentBehavior="automatic"
           refreshControl={
             <RefreshControl refreshing={userRefreshing} onRefresh={() => void refresh()} />

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { queryKeys } from "@/lib/query/keys";
 import {
@@ -11,6 +11,30 @@ export function useBeneficiaries(userId: string | undefined) {
     queryKey: queryKeys.beneficiaries(userId ?? ""),
     queryFn: () => schedulingService.listBeneficiaries(userId!),
     enabled: Boolean(userId),
+  });
+}
+
+/**
+ * Staff: each beneficiary's date of birth for the given account holders
+ * (reception's "Born …" line). Read once and kept, not polled.
+ */
+export function useBeneficiaryBirthDates(accountHolderIds: readonly string[]): Map<string, string> {
+  const ids = [...new Set(accountHolderIds)].sort();
+  return useQueries({
+    queries: ids.map((id) => ({
+      queryKey: queryKeys.beneficiaries(id),
+      queryFn: () => schedulingService.listBeneficiaries(id),
+      staleTime: 10 * 60_000,
+    })),
+    combine: (results) => {
+      const dobById = new Map<string, string>();
+      for (const result of results) {
+        for (const beneficiary of result.data ?? []) {
+          dobById.set(beneficiary.id, beneficiary.dob);
+        }
+      }
+      return dobById;
+    },
   });
 }
 
