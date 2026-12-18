@@ -138,7 +138,7 @@ export default function BookWhoScreen() {
       footer={
         <Button
           disabled={!selectedId}
-          disabledHint="Choose who the place is for"
+          disabledHint="Choose who the appointment is for"
           label={changing ? "Save" : "Continue"}
           onPress={() => selectedId && continueWith(selectedId)}
         />
@@ -164,7 +164,7 @@ export default function BookWhoScreen() {
         </>
       }
       subtitle="You can book for yourself or someone in your family."
-      title="Who is the place for?"
+      title="Who is the appointment for?"
     >
       {initialLoading ? (
         <SessionListSkeleton count={3} />
@@ -178,7 +178,7 @@ export default function BookWhoScreen() {
           <RefreshErrorNotice
             message={beneficiariesQuery.isError ? "We couldn't refresh your family members." : null}
           />
-          <View accessibilityLabel="Who the place is for" accessibilityRole="radiogroup" className="gap-3">
+          <View accessibilityLabel="Who the appointment is for" accessibilityRole="radiogroup" className="gap-3">
             {people.map((person) => (
               <BeneficiaryPill
                 key={person.id}

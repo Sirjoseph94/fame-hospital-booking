@@ -222,7 +222,7 @@ export default function PatientHomeScreen() {
           )}
 
           <View className="gap-3">
-            <Button icon={Plus} label="Book a place" onPress={startBooking} size="hero" />
+            <Button icon={Plus} label="Book Appointment" onPress={startBooking} size="hero" />
             {returningDoctor ? (
               <Button
                 icon={History}
