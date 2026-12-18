@@ -73,6 +73,7 @@ export function SessionQueue({ session, visits, audience, onMessage, legacy = fa
     startsAt: session.startsAt,
     endsAt: session.endsAt,
     checkInOpensMinutes: settingsQuery.data?.checkInOpensMinutes ?? 120,
+    checkInClosesMinutes: settingsQuery.data?.checkInClosesMinutes ?? 0,
   };
   const busyId = advance.isPending
     ? advance.variables?.appointmentId

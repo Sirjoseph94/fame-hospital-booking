@@ -96,7 +96,13 @@ export function QueueStatusCard({ visit, room, compact = false, onCheckIn, onSca
     return <QueueTicket footnote={footnote} queueNumber={queueNumber} state={state} />;
   }
 
-  const checkInState = checkInWindow(visit.startsAt, visit.endsAt, opensMinutes);
+  const checkInState = checkInWindow(
+    visit.startsAt,
+    visit.endsAt,
+    opensMinutes,
+    new Date(),
+    settingsQuery.data?.checkInClosesMinutes ?? 0,
+  );
   const today = isSameDay(parseISO(visit.startsAt), new Date());
   const opensAt = checkInOpensAt(visit.startsAt, opensMinutes);
 

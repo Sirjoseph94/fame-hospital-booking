@@ -24,6 +24,15 @@ describe("reports", () => {
     expect(report.doctors[0]).toMatchObject({ name: "Dr A", avgWaitMinutes: null });
     expect(report.days[0]).toEqual({ dateYmd: "2026-11-02", booked: 3, seen: 2, noShow: 1 });
   });
+
+  it("maps sessions, places and the rates computed in SQL", () => {
+    const report = mapReport({
+      totals: { booked: 8, seen: 6, no_show: 1, sessions: 2, capacity: 20, attendance_pct: 75, no_show_pct: 14.3, places_filled_pct: 40 },
+      doctors: [{ doctor_id: "d", name: "Dr A", specialty: "Paediatrics", sessions: 2, capacity: 20, attendance_pct: null }],
+    });
+    expect(report.totals).toMatchObject({ sessions: 2, capacity: 20, attendancePct: 75, noShowPct: 14.3, placesFilledPct: 40 });
+    expect(report.doctors[0]).toMatchObject({ specialty: "Paediatrics", sessions: 2, attendancePct: null, noShowPct: null });
+  });
 });
 
 describe("settings", () => {

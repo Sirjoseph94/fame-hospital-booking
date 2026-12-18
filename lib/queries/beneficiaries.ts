@@ -1,6 +1,7 @@
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { queryKeys } from "@/lib/query/keys";
+import { accessNeedsService } from "@/lib/services/access-needs";
 import {
   schedulingService,
   type CreateBeneficiaryInput,
@@ -14,27 +15,22 @@ export function useBeneficiaries(userId: string | undefined) {
   });
 }
 
-/**
- * Staff: each beneficiary's date of birth for the given account holders
- * (reception's "Born …" line). Read once and kept, not polled.
- */
-export function useBeneficiaryBirthDates(accountHolderIds: readonly string[]): Map<string, string> {
-  const ids = [...new Set(accountHolderIds)].sort();
-  return useQueries({
-    queries: ids.map((id) => ({
-      queryKey: queryKeys.beneficiaries(id),
-      queryFn: () => schedulingService.listBeneficiaries(id),
-      staleTime: 10 * 60_000,
-    })),
-    combine: (results) => {
-      const dobById = new Map<string, string>();
-      for (const result of results) {
-        for (const beneficiary of result.data ?? []) {
-          dobById.set(beneficiary.id, beneficiary.dob);
-        }
-      }
-      return dobById;
-    },
+/** Access-needs notes for one account's people (shown to reception). */
+export function useAccessNeeds(accountHolderId: string | undefined) {
+  return useQuery({
+    queryKey: [...queryKeys.beneficiaries(accountHolderId ?? ""), "access-needs"],
+    queryFn: () => accessNeedsService.list(accountHolderId!),
+    enabled: Boolean(accountHolderId),
+  });
+}
+
+export function useSetAccessNeeds(accountHolderId: string | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { beneficiaryId: string; accessNeeds: string }) =>
+      accessNeedsService.set(input.beneficiaryId, input.accessNeeds),
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.beneficiaries(accountHolderId ?? "") }),
   });
 }
 
