@@ -80,6 +80,8 @@ The target is `SUPABASE_DB_URL` from your shell or `.env.migrate` (gitignored). 
 | 28 | [`20261129000500_doctor_directory.sql`](../supabase/migrations/20261129000500_doctor_directory.sql) | `doctor_directory` view: doctors' names and account state for signed-in users. **Fixes patients seeing "Doctor" instead of the doctor's name** (profiles RLS hides other people's rows). The app falls back to "Doctor" until this is applied |
 | 29 | [`20261215000000_in_clinic_appointment_type.sql`](../supabase/migrations/20261215000000_in_clinic_appointment_type.sql) | Visits are **in-clinic only**. Rewrites any leftover telehealth / home-visit rows to `in-clinic`, clears `video_url`, and tightens the check constraint. No Edge Function redeploy |
 | 30 | [`20261216000000_user_management.sql`](../supabase/migrations/20261216000000_user_management.sql) | **User management** (§4). Invite codes gain a `role` (`doctor` or `admin`); `claim_user_invite` (`claim_doctor_invite` now calls it); `admin_list_users`, `admin_get_user`, `admin_set_user_role`; `guard_last_admin` trigger (the last active admin can't be demoted or deactivated, even from SQL). Invite audit entries become `user_invited` / `user_invite_revoked`. **Deploy the `admin-users` Edge Function** (§4b) for email invites |
+| 31 | [`20261218000000_admin_console_reads.sql`](../supabase/migrations/20261218000000_admin_console_reads.sql) | **Admin console reads** (read-only for existing callers): `admin_appointments` / `admin_appointment_counts` (Appointments: Today / Upcoming / Past, status counts, search, waitlist rows), `admin_patient_directory` (visits, no-shows, last visit), `admin_roster_staff` (doctors and admins with email, sessions this week), `admin_session_cancellations` (patients notified), a wider `visit_report` (sessions, places filled, attendance; cancelled sessions left out), and series metadata on `clinic_sessions` for new weekly sessions |
+| 32 | [`20261218000100_admin_console_behaviour.sql`](../supabase/migrations/20261218000100_admin_console_behaviour.sql) | **Admin console behaviour**: `admin_audit_log` becomes the activity log with a `category` (check-ins, bookings, sessions, reminders and automatic no-shows are now logged) read through `admin_activity`; `appointments.checked_in_by`; `hospital_settings.check_in_closes_minutes` (changes `check_in_visit`); separate `reminder_evening_enabled` / `reminder_morning_enabled` (changes `run_visit_housekeeping`); `beneficiaries.access_needs` and `staff_session_queue()` for Reception |
 
 ### 2a. Existing databases (set up through the SQL Editor)
 
@@ -87,7 +89,7 @@ Databases built by pasting files into the SQL Editor have an **empty migration h
 
 1. Work out the last migration you applied by hand. For example, if you ran steps 1–10 (through `20260921000000_security_hardening.sql`), the version is `20260921000000`.
 2. Run `npm run db:baseline -- 20260921000000`. It lists the files it will mark and asks you to type `baseline`.
-3. Run `npm run db:plan`. It should show only the migrations after that version (steps 11–30 if you baselined through step 10).
+3. Run `npm run db:plan`. It should show only the migrations after that version (steps 11–32 if you baselined through step 10).
 4. Run `npm run db:push`.
 
 Earlier files only gained `drop policy if exists` guards during the migration cleanup, so their contents match what you ran by hand. If unsure whether a step was applied, baseline only up to the last one you're certain of: every migration is idempotent, so re-running an applied one is safe.
@@ -122,17 +124,6 @@ order by 1;
 
 You should see every name in both lists. `doctor_directory` is a view (step 28), not a table.
 
-### 2c. Proposed migrations (not yet approved)
-
-Two files in `supabase/migrations/` are **proposals for the admin console redesign** and are not part of the required chain above:
-
-| File | What it would add |
-|---|---|
-| `20261218000000_admin_console_reads.sql` | Read-only: `admin_appointments` / `admin_appointment_counts`, `admin_patient_directory`, `admin_roster_staff`, `admin_session_cancellations`, a wider `visit_report`, and session series metadata on `clinic_sessions` |
-| `20261218000100_admin_console_behaviour.sql` | Behaviour changes: `admin_audit_log` becomes an activity log with categories (check-ins, bookings, sessions, reminders), `appointments.checked_in_by`, `hospital_settings.check_in_closes_minutes`, separate evening-before / on-the-day reminder switches, `beneficiaries.access_needs` and `staff_session_queue()` |
-
-The current app doesn't use them. `db:push` applies **every** pending file, so until they're approved, move them out of `supabase/migrations/` before pushing (or apply the earlier files through the SQL Editor). Once approved, they become steps 31 and 32.
-
 ---
 
 ## 3. Create the first admin
@@ -153,7 +144,7 @@ set role = 'admin', is_active = true
 where id = '00000000-0000-0000-0000-000000000000';
 ```
 
-Sign out and sign in again so the app reloads the profile role; admins land on **Today**. This is the only account that needs SQL: everyone else is onboarded in the app (§4).
+Sign out and sign in again so the app reloads the profile role; admins land on **Today** (`/dashboard`). This is the only account that needs SQL: everyone else is onboarded in the app (§4).
 
 ---
 
@@ -172,7 +163,7 @@ The counts and the Deactivated list come from reading every account through `adm
 | **Email invite** (recommended) | Patient, doctor, admin | The admin enters the work email, role, full name (plus specialty and optional department for doctors). The `admin-users` Edge Function (§4b) creates the account and Supabase emails a link. The link opens `/reset-password`, where the person sets a password and lands on their role's home |
 | **Invite code** (fallback) | Doctor, admin | The app shows an 8-character code with its expiry; the admin shares it themselves. The person signs up or signs in with **the same email** and enters it under **Profile → Have an invite code?** Doctors land on Agenda, admins on Today |
 
-**Patient** is only offered with the email method. The send button stays disabled until the form is complete (a valid email, a specialty for doctors, a name for email invites). Codes can only be claimed by a signed-in user whose email matches the invite (case-insensitive). **Roster → Invite** still creates doctor codes.
+**Patient** is only offered with the email method. The send button stays disabled until the form is complete (a valid email, a specialty for doctors, a name for email invites). Codes can only be claimed by a signed-in user whose email matches the invite (case-insensitive). **Roster** has the same **Invite staff** dialog, and lists pending codes with **Copy code** and **Revoke**.
 
 **Account details.** On desktop, selecting a row opens a side panel; on phones and tablets it opens the account full screen (`/users/<id>`, also usable as a link). It shows role and status, email, phone, specialty (doctors), join date and last sign-in, then:
 
@@ -279,7 +270,7 @@ The older slot, hold and blackout system was removed by step 22.
 **After deploying, an admin opens Settings and:**
 
 1. Fills in **Hospital information** (name, phone, email, address, opening hours). They appear on the About screen, the Privacy Policy, Terms and the account deletion page, and in message subjects. App stores require a working contact.
-2. Checks **Booking & visits**: booking window (default 60 days), check-in opening (120 min before a session), reminders (6 PM the evening before, 7 AM on the day), automatic no-shows (30 min after a session ends) and the waitlist. All are in the hospital time zone.
+2. Checks **Booking and check-in**: booking window (default 60 days), check-in opening (120 min before a session) and closing (default: at the end; step 32), the evening-before (18:00) and on-the-day (07:00) reminders, each with its own switch, automatic no-shows (30 min after a session ends) and the waitlist. All are in the hospital time zone. Each card has its own **Save changes**.
 3. Prints the **Check-in poster** and puts it at reception. Patients scan it in the app (or type the 6-character code) to join the queue. **New code** invalidates the old poster immediately.
 
 **Visit flow on the day**
@@ -291,7 +282,7 @@ The older slot, hold and blackout system was removed by step 22.
 | Seen / no-show | Doctor / admin | `advance_visit … 'complete' / 'no_show'` (only once the session has started or the patient has checked in) |
 | Follow-up | Doctor / admin | `book_follow_up` into a future session of the same doctor (ignores the booking window and "accepting bookings") |
 
-Reception staff use admin accounts. **Reception** shows one tab per session running now (doctor and times, e.g. "Dr. Ama Osei · 08:00–12:00"; "running" means scheduled and between its start and end in the hospital time zone). The queue lists patients with doctor, waiting (arrival order), not arrived, seen, then no-show, with a search by name or year of birth. **Mark arrived** checks in a patient without the app (`check_in_visit`, no code) and confirms the time and queue place. Poster check-ins appear automatically (the queue refreshes every 20 seconds). The **Reception** nav item shows how many people are waiting across running sessions.
+Reception staff use admin accounts. **Reception** shows one tab per session running now (doctor and times, e.g. "Dr. Ama Osei · 08:00–12:00"; "running" means scheduled and between its start and end in the hospital time zone). The queue lists patients with doctor, waiting (arrival order), not arrived, seen, then no-show, with a search by name or year of birth (`staff_session_queue`, step 32). Under each name: year of birth, who booked for family members, and any **access needs** the patient entered under **Profile → Family members → Edit**. **Mark arrived** checks in a patient without the app (`check_in_visit`, no code) and confirms the time and queue place. Poster check-ins appear automatically (the queue refreshes every 20 seconds). The **Reception** nav item shows how many people are waiting across running sessions.
 
 On **Today**, a running session's **Open reception queue** goes to Reception with that session selected (`/reception?session=<id>`). Other sessions open their own queue screen (`/session/<id>`), which also redirects to Reception once the session is running.
 
@@ -330,7 +321,7 @@ Other rules:
 - Doctors may update their own appointments directly, but only `status` (pending→confirmed/cancelled, confirmed→completed/cancelled), `room` and `notes`. Visits are in-clinic (step 29). `video_url`, when set, must be `https://`; new bookings leave it null. Nobody can change `session_id` directly.
 - Deactivated accounts (`profiles.is_active = false`) lose all data access, including RPCs, even with a live session (step 11).
 - Internal SECURITY DEFINER helpers (`enqueue_notification_deliveries`, `log_admin_audit`, trigger functions, `session_booking_error`) are not executable by `anon`/`authenticated`.
-- **Admin audit:** `admin_audit_log` (admins read-only) records invites (`user_invited`, `user_invite_revoked`, `user_invite_resent`), role changes (`user_role_changed`), account deactivation/reactivation, and settings changes; shown in the app under **Activity**. Entries written before step 30 keep their old `doctor_invite_*` names.
+- **Activity log:** `admin_audit_log` (admins read-only, through `admin_activity` since step 32) records invites (`user_invited`, `user_invite_revoked`, `user_invite_resent`), role changes (`user_role_changed`), account deactivation/reactivation and settings changes, and since step 32 also check-ins (with `checked_in_by`), calls, seen / no-show, bookings, moves and cancellations, session create / edit / cancel / remove, waitlist places and reminders sent. Each entry has a category (check-in, booking, session, staff, accounts, settings, automatic); shown in the app under **Activity**. A logging failure never undoes the action. Entries written before step 30 keep their old `doctor_invite_*` names.
 - `admin_find_auth_user` is executable only with the service role key (used by the `admin-users` Edge Function).
 
 History: steps 8 and 10 introduced slot-hold RPCs (`hold_slot_if_available`, `book_appointment_from_hold`, …) for the original slot model. Step 22 removed them.
@@ -350,12 +341,11 @@ History: steps 8 and 10 introduced slot-hold RPCs (`hold_slot_if_available`, `bo
 | “Invalid API key” / network errors | `.env` URL and anon key; restart dev server |
 | Login works but wrong screens | `profiles.role`; sign out/in; `is_active = true` |
 | No doctors in picker | `doctors` row exists, `is_active`, `is_accepting_bookings` |
-| No sessions | Doctor **Schedule** tab (or admin **Roster → Details & schedule**); session `status = 'scheduled'`, not ended, places left. Wrong “ended” cut-off → check `hospital_settings.time_zone` (§6a) |
-| RLS errors in console | Migrations 1–30 applied; user authenticated |
+| No sessions | Doctor **Schedule** tab (or admin **Roster → Schedule**, or **Today → New session**); session `status = 'scheduled'`, not ended, places left. Wrong “ended” cut-off → check `hospital_settings.time_zone` (§6a) |
+| RLS errors in console | Migrations 1–32 applied; user authenticated |
 | Invite or reset link opens the home page instead of “Set your password” | The link's URL isn't in **Redirect URLs** (§1) |
 | **Invite staff** by email fails with a network or 404 error | `admin-users` Edge Function not deployed (§4b) |
 | Reception says no session is running | Only sessions between their start and end (hospital time zone, §6a) appear; the empty state names the next session today |
-| A patient refreshing the **Check in** tab on web lands on Home | Known issue: `/today` is both the patient Check in tab and the admin home, and a fresh page load resolves it to the admin route. Tapping the tab in the app works |
 | Can't demote or deactivate an admin | They're the last active admin; promote someone else first |
 
 ---
@@ -389,11 +379,11 @@ Match email templates and confirm links to the same host.
 
 ## 11. Launch smoke matrix
 
-Run on the **production** web URL after export/deploy. Apply migrations **1–30** and deploy both Edge Functions (§4b, §12) before traffic.
+Run on the **production** web URL after export/deploy. Apply migrations **1–32** and deploy both Edge Functions (§4b, §12) before traffic.
 
 | Area | Check |
 |------|--------|
-| Ops | `npm run db:status` shows steps 1–30 applied, including `doctor_directory`, the in-clinic constraint and user management |
+| Ops | `npm run db:status` shows steps 1–32 applied, including `doctor_directory`, the in-clinic constraint, user management and the admin console |
 | Onboarding | **Users → Invite staff → Email invite** a doctor → they set a password from the email → Agenda → Schedule: add weekly sessions. Repeat with an **invite code** for an admin (Profile → Have an invite code?) |
 | Users | Filter counts match the list; change a role; deactivate then reactivate; copy and revoke an invite code; try to demote the last admin (refused); Activity shows each change |
 | Reception | During a session: **Reception → Mark arrived** → banner with the arrival time and queue place; a poster check-in appears within 20 s; the nav badge counts people waiting |
