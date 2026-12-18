@@ -122,6 +122,17 @@ order by 1;
 
 You should see every name in both lists. `doctor_directory` is a view (step 28), not a table.
 
+### 2c. Proposed migrations (not yet approved)
+
+Two files in `supabase/migrations/` are **proposals for the admin console redesign** and are not part of the required chain above:
+
+| File | What it would add |
+|---|---|
+| `20261218000000_admin_console_reads.sql` | Read-only: `admin_appointments` / `admin_appointment_counts`, `admin_patient_directory`, `admin_roster_staff`, `admin_session_cancellations`, a wider `visit_report`, and session series metadata on `clinic_sessions` |
+| `20261218000100_admin_console_behaviour.sql` | Behaviour changes: `admin_audit_log` becomes an activity log with categories (check-ins, bookings, sessions, reminders), `appointments.checked_in_by`, `hospital_settings.check_in_closes_minutes`, separate evening-before / on-the-day reminder switches, `beneficiaries.access_needs` and `staff_session_queue()` |
+
+The current app doesn't use them. `db:push` applies **every** pending file, so until they're approved, move them out of `supabase/migrations/` before pushing (or apply the earlier files through the SQL Editor). Once approved, they become steps 31 and 32.
+
 ---
 
 ## 3. Create the first admin
@@ -142,33 +153,37 @@ set role = 'admin', is_active = true
 where id = '00000000-0000-0000-0000-000000000000';
 ```
 
-Sign out and sign in again so the app reloads the profile role. This is the only account that needs SQL: everyone else is onboarded in the app (§4).
+Sign out and sign in again so the app reloads the profile role; admins land on **Today**. This is the only account that needs SQL: everyone else is onboarded in the app (§4).
 
 ---
 
 ## 4. Onboarding and managing users
 
-Admins manage every account from **More → Users** (also in the side navigation on tablet and desktop). It needs migration step 30.
+Admins manage every account from **Users** (in the sidebar on tablet and desktop, under **Menu** on phones). It needs migration step 30.
 
-**List.** Search by name, email or phone. Filter by role (patients, doctors, admins) and show or hide inactive accounts. Badges mark **Invite pending** (the person hasn't set a password yet) and **Inactive**.
+**List.** "Every account that can sign in": filter pills **All, Patients, Doctors, Admins, Deactivated** with counts, and a search over name, email or phone. Each row shows the name (with email or phone; your own account is marked "(you)"), a role chip, a status chip (**Active**, **Deactivated** or **Invite pending**) and the last sign-in. Pending **invite codes** are listed as rows too, under All and their role.
 
-**Add user** offers two methods:
+The counts and the Deactivated list come from reading every account through `admin_list_users` (100 per call, inactive included). Above about 2,000 accounts they cover the newest ones only, and the screen says so.
+
+**Invite staff** opens a dialog with two methods:
 
 | Method | Roles | How it works |
 |---|---|---|
-| **Email invite** (recommended) | Patient, doctor, admin | The admin enters name, email and role (plus specialty and department for doctors). The `admin-users` Edge Function (§4b) creates the account and Supabase emails a link. The link opens `/reset-password`, where the person sets a password and lands on their role's home |
-| **Invite code** (fallback) | Doctor, admin | The app shows an 8-character code with its expiry; the admin shares it themselves. The person signs up or signs in with **the same email** and enters it under **Profile → Have an invite code?** Doctors land on Agenda, admins on Roster |
+| **Email invite** (recommended) | Patient, doctor, admin | The admin enters the work email, role, full name (plus specialty and optional department for doctors). The `admin-users` Edge Function (§4b) creates the account and Supabase emails a link. The link opens `/reset-password`, where the person sets a password and lands on their role's home |
+| **Invite code** (fallback) | Doctor, admin | The app shows an 8-character code with its expiry; the admin shares it themselves. The person signs up or signs in with **the same email** and enters it under **Profile → Have an invite code?** Doctors land on Agenda, admins on Today |
 
-Codes can only be claimed by a signed-in user whose email matches the invite (case-insensitive). **Roster → Invite** still creates doctor codes, and pending codes of every role can be revoked from the Users screen.
+**Patient** is only offered with the email method. The send button stays disabled until the form is complete (a valid email, a specialty for doctors, a name for email invites). Codes can only be claimed by a signed-in user whose email matches the invite (case-insensitive). **Roster → Invite** still creates doctor codes.
 
-**User detail** (tap a row) shows email, phone, role, status, join date and last sign-in, with these actions:
+**Account details.** On desktop, selecting a row opens a side panel; on phones and tablets it opens the account full screen (`/users/<id>`, also usable as a link). It shows role and status, email, phone, specialty (doctors), join date and last sign-in, then:
 
-- **Change role.** Promoting to doctor asks for a specialty if they have never been a doctor. Demoting a doctor stops new bookings but keeps their history; the screen shows how many upcoming visits still need moving (use **Appointments**).
-- **Deactivate / reactivate.** A deactivated account loses all data access immediately (step 11).
-- **Resend invite**, while the invite is still pending.
-- Links to the patient record or the doctor's schedule.
+- **Role.** A Patient / Doctor / Admin control with one line on what that role gets; **Change role** asks for confirmation. Promoting to doctor asks for a specialty if they have never been a doctor. Demoting a doctor stops new bookings but keeps their history; the message says how many upcoming visits still need moving (use **Appointments**).
+- **Access.** **Deactivate account** (confirmed; "stops them signing in; visits and history are kept") or **Reactivate account**. A deactivated account loses all data access immediately (step 11).
+- **Resend invite**, for email invites that haven't been accepted yet.
+- Links to the patient record or the doctor's details and schedule.
 
-You can't change your own role or deactivate yourself, and the last active admin can't be demoted or deactivated. Role changes, invites, revocations and resends appear under **Activity**.
+Selecting a pending **invite code** shows who it's for, its expiry and the code, with **Copy code** and **Revoke invite** (confirmed). Codes can't be resent; copy the code and share it again.
+
+Success messages appear in a green banner at the top of the page. You can't change your own role or deactivate yourself, and the last active admin can't be demoted or deactivated. Role changes, invites, revocations and resends appear under **Activity**.
 
 People invited as **patients** don't get their `self` booking record until they add date of birth and gender; Home prompts them, the same as self sign-ups that skipped those fields.
 
@@ -276,7 +291,9 @@ The older slot, hold and blackout system was removed by step 22.
 | Seen / no-show | Doctor / admin | `advance_visit … 'complete' / 'no_show'` (only once the session has started or the patient has checked in) |
 | Follow-up | Doctor / admin | `book_follow_up` into a future session of the same doctor (ignores the booking window and "accepting bookings") |
 
-Reception staff use admin accounts: **Clinics → Open queue** marks patients without the app as arrived.
+Reception staff use admin accounts. **Reception** shows one tab per session running now (doctor and times, e.g. "Dr. Ama Osei · 08:00–12:00"; "running" means scheduled and between its start and end in the hospital time zone). The queue lists patients with doctor, waiting (arrival order), not arrived, seen, then no-show, with a search by name or year of birth. **Mark arrived** checks in a patient without the app (`check_in_visit`, no code) and confirms the time and queue place. Poster check-ins appear automatically (the queue refreshes every 20 seconds). The **Reception** nav item shows how many people are waiting across running sessions.
+
+On **Today**, a running session's **Open reception queue** goes to Reception with that session selected (`/reception?session=<id>`). Other sessions open their own queue screen (`/session/<id>`), which also redirects to Reception once the session is running.
 
 **Known limitation:** the poster code is static, so someone who photographed it could check in before arriving (within the check-in window). Keep the check-in window short, issue a **New code** if it circulates, and treat the queue number as advisory if staff see someone arrive later than their check-in.
 
@@ -336,7 +353,9 @@ History: steps 8 and 10 introduced slot-hold RPCs (`hold_slot_if_available`, `bo
 | No sessions | Doctor **Schedule** tab (or admin **Roster → Details & schedule**); session `status = 'scheduled'`, not ended, places left. Wrong “ended” cut-off → check `hospital_settings.time_zone` (§6a) |
 | RLS errors in console | Migrations 1–30 applied; user authenticated |
 | Invite or reset link opens the home page instead of “Set your password” | The link's URL isn't in **Redirect URLs** (§1) |
-| “Add user” by email fails with a network or 404 error | `admin-users` Edge Function not deployed (§4b) |
+| **Invite staff** by email fails with a network or 404 error | `admin-users` Edge Function not deployed (§4b) |
+| Reception says no session is running | Only sessions between their start and end (hospital time zone, §6a) appear; the empty state names the next session today |
+| A patient refreshing the **Check in** tab on web lands on Home | Known issue: `/today` is both the patient Check in tab and the admin home, and a fresh page load resolves it to the admin route. Tapping the tab in the app works |
 | Can't demote or deactivate an admin | They're the last active admin; promote someone else first |
 
 ---
@@ -375,8 +394,9 @@ Run on the **production** web URL after export/deploy. Apply migrations **1–30
 | Area | Check |
 |------|--------|
 | Ops | `npm run db:status` shows steps 1–30 applied, including `doctor_directory`, the in-clinic constraint and user management |
-| Onboarding | **Users → Add user → Email invite** a doctor → they set a password from the email → Agenda → Schedule: add weekly sessions. Repeat with an **invite code** for an admin (Profile → Have an invite code?) |
-| Users | Change a role; deactivate then reactivate; try to demote the last admin (refused); Activity shows each change |
+| Onboarding | **Users → Invite staff → Email invite** a doctor → they set a password from the email → Agenda → Schedule: add weekly sessions. Repeat with an **invite code** for an admin (Profile → Have an invite code?) |
+| Users | Filter counts match the list; change a role; deactivate then reactivate; copy and revoke an invite code; try to demote the last admin (refused); Activity shows each change |
+| Reception | During a session: **Reception → Mark arrived** → banner with the arrival time and queue place; a poster check-in appears within 20 s; the nav badge counts people waiting |
 | Patient book | Doctor → session (places left) → details → Book; “You’re booked” shows the session and arrival note; My Visits shows **confirmed** |
 | Sessions | Fill a session to its limit → it disappears for patients (waitlist if enabled); cancel a booked session → patients get “visit cancelled” |
 | Queue | Check-in with the reception code → queue number; doctor **Call next** → “it’s your turn” |
