@@ -25,6 +25,19 @@ export function zoneOffsetMinutes(timeZone: string, date: Date = new Date()): nu
 }
 
 /**
+ * The hospital's wall-clock time at `date`, as a Date on this device's clock:
+ * comparable with session times (stored zoneless, read in the device zone)
+ * and formattable for the hospital's date. Unknown zones fall back to `date`.
+ */
+export function hospitalWallClock(timeZone: string, date: Date = new Date()): Date {
+  const hospital = zoneOffsetMinutes(timeZone, date);
+  if (hospital === null) {
+    return date;
+  }
+  return new Date(date.getTime() + (hospital + date.getTimezoneOffset()) * 60_000);
+}
+
+/**
  * Session times are hospital wall-clock times shown on the device's clock.
  * True when the device is on a different UTC offset than the hospital right
  * now (an unknown zone counts as matching: nothing useful to warn about).

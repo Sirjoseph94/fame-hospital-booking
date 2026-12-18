@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { queryKeys } from "@/lib/query/keys";
+import { accessNeedsService } from "@/lib/services/access-needs";
 import {
   schedulingService,
   type CreateBeneficiaryInput,
@@ -11,6 +12,25 @@ export function useBeneficiaries(userId: string | undefined) {
     queryKey: queryKeys.beneficiaries(userId ?? ""),
     queryFn: () => schedulingService.listBeneficiaries(userId!),
     enabled: Boolean(userId),
+  });
+}
+
+/** Access-needs notes for one account's people (shown to reception). */
+export function useAccessNeeds(accountHolderId: string | undefined) {
+  return useQuery({
+    queryKey: [...queryKeys.beneficiaries(accountHolderId ?? ""), "access-needs"],
+    queryFn: () => accessNeedsService.list(accountHolderId!),
+    enabled: Boolean(accountHolderId),
+  });
+}
+
+export function useSetAccessNeeds(accountHolderId: string | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { beneficiaryId: string; accessNeeds: string }) =>
+      accessNeedsService.set(input.beneficiaryId, input.accessNeeds),
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.beneficiaries(accountHolderId ?? "") }),
   });
 }
 

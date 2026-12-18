@@ -17,6 +17,23 @@ const sizes = {
   "compact-button": "44px",
 };
 
+/** Admin console layout widths (sidebar, side panel, table columns). */
+const adminWidths = {
+  sidebar: "250px",
+  "side-panel": "380px",
+  "col-xs": "72px",
+  "col-sm": "120px",
+  "col-md": "160px",
+  "col-lg": "220px",
+  "col-xl": "280px",
+};
+
+/** Extra tracking per type-scale step. */
+const letterSpacingByStep = {
+  overline: "0.6px",
+  "admin-header": "0.52px",
+};
+
 /** @type {import('tailwindcss').Config} */
 module.exports = {
   // Required for NativeWind on web (Expo Router syncs color scheme at runtime).
@@ -50,8 +67,8 @@ module.exports = {
           name,
           [
             `${size}px`,
-            name === "overline"
-              ? { lineHeight: `${lineHeight}px`, letterSpacing: "0.6px" }
+            letterSpacingByStep[name]
+              ? { lineHeight: `${lineHeight}px`, letterSpacing: letterSpacingByStep[name] }
               : { lineHeight: `${lineHeight}px` },
           ],
         ]),
@@ -66,11 +83,12 @@ module.exports = {
         panel: "20px",
         sheet: "24px",
       },
-      spacing: sizes,
+      spacing: { ...sizes, ...adminWidths },
       minHeight: sizes,
-      minWidth: sizes,
+      minWidth: { ...sizes, ...adminWidths },
       maxWidth: {
         patient: "560px",
+        admin: "1240px",
       },
     },
   },

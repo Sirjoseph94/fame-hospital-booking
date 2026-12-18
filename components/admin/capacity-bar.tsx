@@ -1,25 +1,31 @@
-import { Text, View } from "react-native";
+import { View } from "react-native";
+
+import { Text } from "@/components/ui/text";
 
 interface CapacityBarProps {
-  /** 0–100. */
-  bookedPercent: number;
+  booked: number;
+  capacity: number;
+  /** Shown under the bar, e.g. "8 of 20 places booked · 2 on the waitlist". */
   label: string;
   muted?: boolean;
 }
 
 /** How full a session is: booked share of its patient limit. */
-export function CapacityBar({ bookedPercent, label, muted = false }: CapacityBarProps) {
+export function CapacityBar({ booked, capacity, label, muted = false }: CapacityBarProps) {
+  const percent = capacity > 0 ? Math.min(100, Math.round((booked / capacity) * 100)) : 0;
   return (
-    <View accessibilityLabel={label}>
-      <View className="h-3 flex-row overflow-hidden rounded-full bg-surface-muted">
-        {bookedPercent > 0 ? (
+    <View accessibilityLabel={label} className="gap-2">
+      <View aria-hidden className="h-2 flex-row overflow-hidden rounded-full bg-divider">
+        {percent > 0 ? (
           <View
-            className={`h-full ${muted ? "bg-ink-muted" : bookedPercent >= 100 ? "bg-warning" : "bg-primary"}`}
-            style={{ width: `${Math.min(bookedPercent, 100)}%` }}
+            className={`h-full rounded-full ${muted ? "bg-line-strong" : percent >= 100 ? "bg-prep-icon" : "bg-primary"}`}
+            style={{ width: `${percent}%` }}
           />
         ) : null}
       </View>
-      <Text className="mt-2 text-xs text-ink-muted">{label}</Text>
+      <Text tone="muted" variant="caption">
+        {label}
+      </Text>
     </View>
   );
 }

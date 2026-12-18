@@ -15,20 +15,22 @@ export function formatCheckInCode(code: string): string {
 
 /**
  * Whether check-in is open for a session right now (opens `opensMinutes`
- * before the start, closes at the end). Mirrors check_in_visit.
+ * before the start, closes `closesMinutes` before the end). Mirrors
+ * check_in_visit.
  */
 export function checkInWindow(
   startsAt: string,
   endsAt: string,
   opensMinutes: number,
   now: Date = new Date(),
+  closesMinutes = 0,
 ): "not-open" | "open" | "closed" {
   const start = parseISO(startsAt);
   const end = parseISO(endsAt);
   if (!isValid(start) || !isValid(end)) {
     return "closed";
   }
-  if (now.getTime() >= end.getTime()) {
+  if (now.getTime() >= end.getTime() - closesMinutes * 60_000) {
     return "closed";
   }
   if (now.getTime() < start.getTime() - opensMinutes * 60_000) {

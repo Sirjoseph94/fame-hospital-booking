@@ -50,6 +50,8 @@ export interface SessionClock {
   endsAt: string;
   /** Minutes before the start that check-in opens (hospital setting). */
   checkInOpensMinutes: number;
+  /** Minutes before the end that check-in closes (hospital setting, 0 = at the end). */
+  checkInClosesMinutes?: number;
 }
 
 /**
@@ -65,7 +67,8 @@ export function queueActions(
   const start = parseISO(clock.startsAt).getTime();
   const end = parseISO(clock.endsAt).getTime();
   const t = now.getTime();
-  const checkInOpen = t >= start - clock.checkInOpensMinutes * 60_000 && t < end;
+  const checkInOpen =
+    t >= start - clock.checkInOpensMinutes * 60_000 && t < end - (clock.checkInClosesMinutes ?? 0) * 60_000;
   const started = t >= start;
 
   switch (stage) {

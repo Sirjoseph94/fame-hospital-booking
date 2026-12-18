@@ -40,6 +40,11 @@ describe("checkInWindow", () => {
     expect(checkInWindow(startsAt, endsAt, 120, new Date("2026-11-30T12:00:00Z"))).toBe("closed");
   });
 
+  it("closes early when the hospital sets a closing time", () => {
+    expect(checkInWindow(startsAt, endsAt, 120, new Date("2026-11-30T11:29:00Z"), 30)).toBe("open");
+    expect(checkInWindow(startsAt, endsAt, 120, new Date("2026-11-30T11:30:00Z"), 30)).toBe("closed");
+  });
+
   it("treats bad dates as closed", () => {
     expect(checkInWindow("nope", endsAt, 120)).toBe("closed");
   });

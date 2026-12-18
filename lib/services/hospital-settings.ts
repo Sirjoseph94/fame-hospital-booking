@@ -8,7 +8,12 @@ export interface HospitalSettings {
   bookingWindowDays: number;
   /** Check-in opens this many minutes before a session starts. */
   checkInOpensMinutes: number;
+  /** Check-in closes this many minutes before a session ends (0 = at the end). */
+  checkInClosesMinutes: number;
+  /** Either reminder is on (kept for older clients; derived from the two below). */
   remindersEnabled: boolean;
+  reminderEveningEnabled: boolean;
+  reminderMorningEnabled: boolean;
   /** Hour (24h, hospital time) the evening-before reminder starts going out. */
   reminderEveningHour: number;
   /** Hour (24h, hospital time) the same-day reminder starts going out. */
@@ -28,13 +33,16 @@ export interface CheckInCode {
 }
 
 const COLUMNS =
-  "time_zone, booking_window_days, check_in_opens_minutes, reminders_enabled, reminder_evening_hour, reminder_morning_hour, auto_no_show, no_show_after_minutes, waitlist_enabled";
+  "time_zone, booking_window_days, check_in_opens_minutes, check_in_closes_minutes, reminders_enabled, reminder_evening_enabled, reminder_morning_enabled, reminder_evening_hour, reminder_morning_hour, auto_no_show, no_show_after_minutes, waitlist_enabled";
 
 export const DEFAULT_SETTINGS: HospitalSettings = {
   timeZone: "UTC",
   bookingWindowDays: 60,
   checkInOpensMinutes: 120,
+  checkInClosesMinutes: 0,
   remindersEnabled: true,
+  reminderEveningEnabled: true,
+  reminderMorningEnabled: true,
   reminderEveningHour: 18,
   reminderMorningHour: 7,
   autoNoShow: true,
@@ -46,6 +54,7 @@ export const DEFAULT_SETTINGS: HospitalSettings = {
 export const SETTING_LIMITS = {
   bookingWindowDays: { min: 1, max: 365 },
   checkInOpensMinutes: { min: 0, max: 720 },
+  checkInClosesMinutes: { min: 0, max: 240 },
   reminderEveningHour: { min: 12, max: 21 },
   reminderMorningHour: { min: 5, max: 11 },
   noShowAfterMinutes: { min: 0, max: 720 },
@@ -72,7 +81,10 @@ function mapRow(row: SettingsRow | null): HospitalSettings {
     timeZone: (row.time_zone as string | undefined) ?? DEFAULT_SETTINGS.timeZone,
     bookingWindowDays: num("booking_window_days", DEFAULT_SETTINGS.bookingWindowDays),
     checkInOpensMinutes: num("check_in_opens_minutes", DEFAULT_SETTINGS.checkInOpensMinutes),
+    checkInClosesMinutes: num("check_in_closes_minutes", DEFAULT_SETTINGS.checkInClosesMinutes),
     remindersEnabled: bool("reminders_enabled", DEFAULT_SETTINGS.remindersEnabled),
+    reminderEveningEnabled: bool("reminder_evening_enabled", bool("reminders_enabled", DEFAULT_SETTINGS.reminderEveningEnabled)),
+    reminderMorningEnabled: bool("reminder_morning_enabled", bool("reminders_enabled", DEFAULT_SETTINGS.reminderMorningEnabled)),
     reminderEveningHour: num("reminder_evening_hour", DEFAULT_SETTINGS.reminderEveningHour),
     reminderMorningHour: num("reminder_morning_hour", DEFAULT_SETTINGS.reminderMorningHour),
     autoNoShow: bool("auto_no_show", DEFAULT_SETTINGS.autoNoShow),
@@ -86,6 +98,7 @@ export function validateSettings(settings: EditableSettings): string | null {
   const labels: Record<keyof typeof SETTING_LIMITS, string> = {
     bookingWindowDays: "Booking window",
     checkInOpensMinutes: "Check-in opening time",
+    checkInClosesMinutes: "Check-in closing time",
     reminderEveningHour: "Evening reminder time",
     reminderMorningHour: "Morning reminder time",
     noShowAfterMinutes: "No-show grace period",
@@ -148,7 +161,10 @@ export const hospitalSettingsService = {
       .update({
         booking_window_days: settings.bookingWindowDays,
         check_in_opens_minutes: settings.checkInOpensMinutes,
-        reminders_enabled: settings.remindersEnabled,
+        check_in_closes_minutes: settings.checkInClosesMinutes,
+        reminders_enabled: settings.reminderEveningEnabled || settings.reminderMorningEnabled,
+        reminder_evening_enabled: settings.reminderEveningEnabled,
+        reminder_morning_enabled: settings.reminderMorningEnabled,
         reminder_evening_hour: settings.reminderEveningHour,
         reminder_morning_hour: settings.reminderMorningHour,
         auto_no_show: settings.autoNoShow,

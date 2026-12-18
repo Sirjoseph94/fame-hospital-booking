@@ -9,10 +9,13 @@ import {
 import { Card } from "@/components/ui/card";
 import { confirmAsync, showAlert } from "@/lib/confirm";
 import {
+  useAccessNeeds,
   useBeneficiaries,
   useRemoveBeneficiary,
+  useSetAccessNeeds,
   useUpdateBeneficiary,
 } from "@/lib/queries/beneficiaries";
+import { AccessNeedsError } from "@/lib/services/access-needs";
 import { SchedulingError } from "@/lib/services/scheduling";
 import type { Beneficiary } from "@/types/scheduling";
 
@@ -30,6 +33,8 @@ function describe(person: Beneficiary): string {
 export function FamilyMembersCard({ userId }: { userId: string }) {
   const beneficiariesQuery = useBeneficiaries(userId);
   const update = useUpdateBeneficiary(userId);
+  const accessNeedsQuery = useAccessNeeds(userId);
+  const setAccessNeeds = useSetAccessNeeds(userId);
   const remove = useRemoveBeneficiary(userId);
   const [editing, setEditing] = useState<Beneficiary | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
@@ -58,11 +63,17 @@ export function FamilyMembersCard({ userId }: { userId: string }) {
           relationship: editing.relationship === "self" ? undefined : values.relationship,
         },
       });
+      const accessNeeds = values.accessNeeds?.trim() ?? "";
+      if (accessNeeds !== (accessNeedsQuery.data?.get(editing.id) ?? "")) {
+        await setAccessNeeds.mutateAsync({ beneficiaryId: editing.id, accessNeeds });
+      }
       setMessage(`Saved ${values.displayName}.`);
       setEditing(null);
       return true;
     } catch (cause) {
-      setEditError(cause instanceof SchedulingError ? cause.message : "Could not save.");
+      setEditError(
+        cause instanceof SchedulingError || cause instanceof AccessNeedsError ? cause.message : "Could not save.",
+      );
       return false;
     }
   };
@@ -150,6 +161,7 @@ export function FamilyMembersCard({ userId }: { userId: string }) {
           key={editing.id}
           errorMessage={editError}
           hideRelationship={editing.relationship === "self"}
+          showAccessNeeds
           initialValues={{
             displayName: editing.displayName,
             relationship: editing.relationship === "self" ? "other" : editing.relationship,
@@ -157,9 +169,10 @@ export function FamilyMembersCard({ userId }: { userId: string }) {
             gender: editing.gender === "male" || editing.gender === "female" ? editing.gender : undefined,
             nationalId: editing.nationalId ?? "",
             hospitalFileId: editing.hospitalFileId ?? "",
+            accessNeeds: accessNeedsQuery.data?.get(editing.id) ?? "",
           }}
           open
-          submitting={update.isPending}
+          submitting={update.isPending || setAccessNeeds.isPending}
           title={editing.relationship === "self" ? "Edit your details" : `Edit ${editing.displayName}`}
           onOpenChange={(open) => {
             if (!open) {

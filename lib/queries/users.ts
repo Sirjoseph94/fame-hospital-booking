@@ -7,7 +7,7 @@ import {
 } from "@tanstack/react-query";
 
 import { queryKeys } from "@/lib/query/keys";
-import { usersService, type InviteUserInput } from "@/lib/services/users";
+import { usersService, type InviteUserInput, type ManagedUser } from "@/lib/services/users";
 import type { Role } from "@/types/scheduling";
 
 const USERS_PAGE_SIZE = 30;
@@ -39,6 +39,38 @@ export function useUsers(filter: UsersFilter) {
     },
     getNextPageParam: (lastPage) => lastPage.nextOffset,
     placeholderData: keepPreviousData,
+  });
+}
+
+// admin_list_users returns at most 100 rows per call, and listUsers asks for
+// one extra row to detect another page.
+const DIRECTORY_PAGE_SIZE = 99;
+const DIRECTORY_MAX_PAGES = 20;
+
+/**
+ * Admin: every account, read page by page with admin_list_users (inactive
+ * included) for the Users pill counts and the Deactivated filter, which the
+ * RPC can't filter on. Stops after 1,980 accounts (`truncated`).
+ */
+export function useUserDirectory() {
+  return useQuery({
+    queryKey: [...queryKeys.users.all, "directory"],
+    staleTime: 60_000,
+    queryFn: async () => {
+      const users: ManagedUser[] = [];
+      for (let page = 0; page < DIRECTORY_MAX_PAGES; page += 1) {
+        const result = await usersService.listUsers({
+          includeInactive: true,
+          limit: DIRECTORY_PAGE_SIZE,
+          offset: page * DIRECTORY_PAGE_SIZE,
+        });
+        users.push(...result.users);
+        if (!result.hasMore) {
+          return { users, truncated: false };
+        }
+      }
+      return { users, truncated: true };
+    },
   });
 }
 

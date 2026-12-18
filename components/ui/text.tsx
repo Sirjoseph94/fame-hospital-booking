@@ -8,9 +8,20 @@ export type TextVariant =
   | "body"
   | "body-compact"
   | "caption"
-  | "overline";
+  | "overline"
+  | "admin-title"
+  | "admin-section"
+  | "admin-header";
 
-export type TextTone = "ink" | "muted" | "primary" | "danger" | "prep" | "inverse";
+export type TextTone =
+  | "ink"
+  | "muted"
+  | "primary"
+  | "danger"
+  | "prep"
+  | "inverse"
+  | "sidebar"
+  | "sidebar-muted";
 
 export interface TextProps extends NativeTextProps {
   variant?: TextVariant;
@@ -27,6 +38,9 @@ const variantClass: Record<TextVariant, string> = {
   "body-compact": "text-body-compact",
   caption: "text-caption",
   overline: "text-overline uppercase",
+  "admin-title": "text-admin-title",
+  "admin-section": "text-admin-section",
+  "admin-header": "text-admin-header uppercase",
 };
 
 const toneClass: Record<TextTone, string> = {
@@ -36,9 +50,19 @@ const toneClass: Record<TextTone, string> = {
   danger: "text-danger",
   prep: "text-prep-ink",
   inverse: "text-surface",
+  sidebar: "text-admin-sidebar-ink",
+  "sidebar-muted": "text-admin-sidebar-muted",
 };
 
-const boldByDefault: ReadonlySet<TextVariant> = new Set(["display", "title", "sheet-title", "overline"]);
+const boldByDefault: ReadonlySet<TextVariant> = new Set([
+  "display",
+  "title",
+  "sheet-title",
+  "overline",
+  "admin-title",
+  "admin-section",
+  "admin-header",
+]);
 
 /**
  * App text: Atkinson Hyperlegible, the type scale and colour tokens.

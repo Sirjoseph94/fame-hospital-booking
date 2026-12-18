@@ -9,6 +9,7 @@ import { FieldError } from "@/components/ui/field-error";
 import { FormTextField } from "@/components/ui/form-text-field";
 import { FormTextInput } from "@/components/ui/form-text-input";
 import { GenderSelectField } from "@/components/ui/gender-select-field";
+import { ACCESS_NEEDS_MAX_LENGTH } from "@/lib/services/access-needs";
 import { dobDateSchema, genderSchema } from "@/lib/validation/forms";
 import type { BeneficiaryRelationship } from "@/types/scheduling";
 
@@ -19,6 +20,11 @@ const schema = z.object({
   gender: genderSchema,
   nationalId: z.string().trim().optional(),
   hospitalFileId: z.string().trim().optional(),
+  accessNeeds: z
+    .string()
+    .trim()
+    .max(ACCESS_NEEDS_MAX_LENGTH, `Keep it under ${ACCESS_NEEDS_MAX_LENGTH} characters.`)
+    .optional(),
 });
 
 export type AddBeneficiaryFields = z.infer<typeof schema>;
@@ -35,6 +41,8 @@ interface AddBeneficiarySheetProps {
   title?: string;
   /** Hides the relationship picker (editing your own "self" record). */
   hideRelationship?: boolean;
+  /** Adds the optional "access needs" note reception sees. */
+  showAccessNeeds?: boolean;
 }
 
 export function AddBeneficiarySheet({
@@ -46,6 +54,7 @@ export function AddBeneficiarySheet({
   initialValues,
   title = "Add new patient",
   hideRelationship = false,
+  showAccessNeeds = false,
 }: AddBeneficiarySheetProps) {
   const editing = Boolean(initialValues);
   const {
@@ -62,6 +71,7 @@ export function AddBeneficiarySheet({
       gender: undefined,
       nationalId: "",
       hospitalFileId: "",
+      accessNeeds: "",
       ...initialValues,
     },
   });
@@ -144,6 +154,20 @@ export function AddBeneficiarySheet({
             )}
           />
         </View>
+
+        {showAccessNeeds ? (
+          <View className="gap-1">
+            <FormTextField
+              compact
+              control={control}
+              label="Access needs (optional)"
+              maxLength={ACCESS_NEEDS_MAX_LENGTH}
+              name="accessNeeds"
+              placeholder="e.g. Uses a wheelchair, needs an interpreter"
+            />
+            <Text className="text-xs text-ink-muted">Shown to reception staff so they can help on the day.</Text>
+          </View>
+        ) : null}
 
         <View className={hideRelationship ? "hidden" : "gap-1"}>
           <Text className="text-sm font-medium text-ink">Relationship</Text>

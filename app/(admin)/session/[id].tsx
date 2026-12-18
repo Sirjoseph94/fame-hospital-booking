@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { RefreshControl, ScrollView, Text, View } from "react-native";
 import { isToday, parseISO } from "date-fns";
-import { router, useLocalSearchParams } from "expo-router";
+import { Redirect, router, useLocalSearchParams } from "expo-router";
 
 import { SessionQueue } from "@/components/doctor/session-queue";
 import { BackButton } from "@/components/ui/back-button";
@@ -9,6 +9,8 @@ import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SchedulingStatePanel } from "@/components/ui/scheduling-state-panel";
 import { ScreenLoadingSkeleton, VisitListSkeleton } from "@/components/ui/skeleton";
+import { sessionRunState } from "@/lib/admin-sessions";
+import { useHospitalClock } from "@/lib/hooks/use-hospital-clock";
 import { useNow } from "@/lib/hooks/use-now";
 import { useSessionQueue } from "@/lib/queries/visit-flow";
 import { SchedulingError } from "@/lib/services/scheduling";
@@ -18,11 +20,14 @@ function goBack() {
   if (router.canGoBack()) {
     router.back();
   } else {
-    router.replace("/capacity");
+    router.replace("/dashboard");
   }
 }
 
-/** Admin / reception: one session's queue (mark arrivals, call in, no-shows). */
+/**
+ * Admin: one session's queue (mark arrivals, call in, no-shows) for sessions
+ * that aren't running. A running session opens on Reception instead.
+ */
 export default function AdminSessionQueueScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   // Re-render every minute so actions unlock as the session opens.
@@ -47,18 +52,23 @@ export default function AdminSessionQueueScreen() {
     }
   };
 
+  const { now: hospitalNow } = useHospitalClock();
+  if (data && id && sessionRunState(data.session, hospitalNow) === "running") {
+    return <Redirect href={{ pathname: "/reception", params: { session: id } }} />;
+  }
+
   const liveVisits = (data?.visits ?? []).filter((visit) => visit.status !== "cancelled");
 
   return (
     <View className="flex-1 bg-surface-muted">
       <View className="flex-row items-center gap-2 px-2 py-3">
-        <BackButton iconOnly label="Back to clinics" onPress={goBack} />
+        <BackButton iconOnly label="Back to today's sessions" onPress={goBack} />
         <View className="min-w-0 flex-1">
           <Text accessibilityRole="header" className="text-lg font-bold text-ink" numberOfLines={1}>
             {data?.doctorName ?? "Session"}
           </Text>
           <Text className="text-sm text-ink-muted" numberOfLines={1}>
-            {data ? formatSessionWhen(data.session) : "Clinic queue"}
+            {data ? formatSessionWhen(data.session) : "Session queue"}
             {data?.session.room ? ` · ${data.session.room}` : ""}
           </Text>
         </View>

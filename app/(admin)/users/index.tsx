@@ -1,56 +1,88 @@
-import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { useEffect, useState } from "react";
+import { RefreshControl, View } from "react-native";
 import { router } from "expo-router";
 import { format, parseISO } from "date-fns";
 import { UserPlus } from "lucide-react-native";
 
-import { AddUserSheet } from "@/components/admin/add-user-sheet";
-import { ChoiceChips } from "@/components/admin/choice-chips";
-import { UserBadgeRow } from "@/components/admin/user-badge-row";
-import { ShellHeader } from "@/components/shell-header";
-import { Card } from "@/components/ui/card";
-import { EmptyState } from "@/components/ui/empty-state";
+import { AdminPageHeader } from "@/components/admin/admin-page-header";
+import { AdminScreen } from "@/components/admin/admin-screen";
+import { AdminStatusChip } from "@/components/admin/admin-status-chip";
+import { FilterPills } from "@/components/admin/filter-pills";
+import { InviteStaffDialog } from "@/components/admin/invite-staff-dialog";
+import { StatusBanner } from "@/components/admin/status-banner";
+import { InviteDetails, UserAccountDetails, type UserMessage } from "@/components/admin/user-details";
+import { Button } from "@/components/ui/button";
+import { ErrorState } from "@/components/ui/error-state";
 import { FormTextInput } from "@/components/ui/form-text-input";
 import { RefreshErrorNotice } from "@/components/ui/refresh-error-notice";
-import { SchedulingStatePanel } from "@/components/ui/scheduling-state-panel";
-import { ScreenLoadingSkeleton, VisitListSkeleton } from "@/components/ui/skeleton";
-import { confirmAsync, showAlert } from "@/lib/confirm";
-import { copyText } from "@/lib/copy-text";
-import { useAdminBack } from "@/lib/hooks/use-admin-back";
-import { useInvites, useRevokeDoctorInvite } from "@/lib/queries/invites";
-import { useUsers } from "@/lib/queries/users";
+import { Sheet } from "@/components/ui/sheet";
+import { SidePanel, SidePanelLayout } from "@/components/ui/side-panel";
+import { CardSkeleton } from "@/components/ui/skeleton";
+import { Table, type TableColumn } from "@/components/ui/table";
+import { Text } from "@/components/ui/text";
+import { useBreakpoint } from "@/lib/platform";
+import { useInvites } from "@/lib/queries/invites";
+import { useManagedUser, useUserDirectory, useUsers } from "@/lib/queries/users";
 import { queryKeys } from "@/lib/query/keys";
 import { useRefreshOnFocus } from "@/lib/query/use-refresh-on-focus";
 import { effectiveInviteStatus, type Invite } from "@/lib/services/invites";
-import { colors } from "@/lib/theme-colors";
-import { roleLabels } from "@/lib/user-roles";
-import type { Role } from "@/types/scheduling";
+import type { ManagedUser } from "@/lib/services/users";
+import { useSessionStore } from "@/lib/stores/session";
+import { accountStatus, countUserFilters, type UserFilter } from "@/lib/user-roles";
 
-type RoleFilter = Role | "all";
+type UserRow = { kind: "account"; key: string; user: ManagedUser } | { kind: "invite"; key: string; invite: Invite };
 
-const roleFilters: { value: RoleFilter; label: string }[] = [
+const filterLabels: { value: UserFilter; label: string }[] = [
   { value: "all", label: "All" },
   { value: "patient", label: "Patients" },
   { value: "doctor", label: "Doctors" },
   { value: "admin", label: "Admins" },
+  { value: "deactivated", label: "Deactivated" },
 ];
 
-function errorMessage(cause: unknown, fallback: string): string {
+function errorText(cause: unknown, fallback: string): string {
   return cause instanceof Error ? cause.message : fallback;
 }
 
-/** Admin: every account (patients, doctors, admins), invites and pending invite codes. */
+/** Same fields admin_list_users searches: name, email, phone. */
+function matchesUser(user: ManagedUser, term: string): boolean {
+  const needle = term.trim().toLowerCase();
+  if (!needle) return true;
+  return [user.fullName, user.email, user.phone ?? ""].some((value) => value.toLowerCase().includes(needle));
+}
+
+/** The selected account, kept fresh while the panel is open. */
+function AccountPanel({
+  user,
+  isSelf,
+  onClose,
+  onMessage,
+}: {
+  user: ManagedUser;
+  isSelf: boolean;
+  onClose: () => void;
+  onMessage: UserMessage;
+}) {
+  const userQuery = useManagedUser(user.id);
+  const current = userQuery.data ?? user;
+  return (
+    <SidePanel closeLabel="Close user details" onClose={onClose} title={isSelf ? `${current.fullName} (you)` : current.fullName}>
+      <UserAccountDetails isSelf={isSelf} onMessage={onMessage} user={current} />
+    </SidePanel>
+  );
+}
+
+/** Admin: every account that can sign in, pending invite codes, and each account's role and access. */
 export default function AdminUsersScreen() {
-  const onBack = useAdminBack();
+  const currentUserId = useSessionStore((state) => state.session?.userId);
+  const desktop = useBreakpoint() === "desktop";
   const [input, setInput] = useState("");
   const [search, setSearch] = useState("");
-  const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
-  const [showInactive, setShowInactive] = useState(true);
-  const [addOpen, setAddOpen] = useState(false);
-  const [banner, setBanner] = useState<string | null>(null);
-  const [userRefreshing, setUserRefreshing] = useState(false);
-  const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
-  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [filter, setFilter] = useState<UserFilter>("all");
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [banner, setBanner] = useState<{ message: string; tone: "success" | "error" } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   // Search after typing pauses.
   useEffect(() => {
@@ -58,251 +90,228 @@ export default function AdminUsersScreen() {
     return () => clearTimeout(timer);
   }, [input]);
 
-  useEffect(
-    () => () => {
-      if (copiedTimerRef.current) {
-        clearTimeout(copiedTimerRef.current);
-      }
-    },
-    [],
-  );
-
-  const usersQuery = useUsers({
-    search,
-    role: roleFilter === "all" ? null : roleFilter,
-    includeInactive: showInactive,
-  });
+  const roleFilter = filter === "patient" || filter === "doctor" || filter === "admin" ? filter : null;
+  const usersQuery = useUsers({ search, role: roleFilter, includeInactive: true });
+  const directoryQuery = useUserDirectory();
   const invitesQuery = useInvites();
-  const revokeInvite = useRevokeDoctorInvite();
   useRefreshOnFocus([queryKeys.users.all, queryKeys.allInvites]);
 
-  const users = usersQuery.data?.pages.flatMap((page) => page.users);
-  const pendingInvites = (invitesQuery.data ?? []).filter(
-    (invite) => effectiveInviteStatus(invite) === "pending",
-  );
+  const pendingInvites = (invitesQuery.data ?? []).filter((invite) => effectiveInviteStatus(invite) === "pending");
+  const counts =
+    directoryQuery.data && invitesQuery.data ? countUserFilters(directoryQuery.data.users, pendingInvites) : undefined;
 
-  const refresh = async () => {
-    setUserRefreshing(true);
-    try {
-      await Promise.all([usersQuery.refetch(), invitesQuery.refetch()]);
-    } finally {
-      setUserRefreshing(false);
-    }
-  };
+  const listQuery = filter === "deactivated" ? directoryQuery : usersQuery;
+  const accounts: ManagedUser[] =
+    filter === "deactivated"
+      ? (directoryQuery.data?.users ?? []).filter((user) => !user.isActive && matchesUser(user, search))
+      : (usersQuery.data?.pages.flatMap((page) => page.users) ?? []);
+  const inviteRows: UserRow[] =
+    filter === "deactivated" || filter === "patient"
+      ? []
+      : pendingInvites
+          .filter((invite) => (filter === "all" || invite.role === filter) && invite.email.toLowerCase().includes(search.trim().toLowerCase()))
+          .map((invite) => ({ kind: "invite", key: `invite:${invite.id}`, invite }));
+  const rows: UserRow[] = [...inviteRows, ...accounts.map((user): UserRow => ({ kind: "account", key: user.id, user }))];
+  const selected = rows.find((row) => row.key === selectedKey) ?? null;
 
-  const revoke = async (invite: Invite) => {
-    const confirmed = await confirmAsync({
-      title: "Revoke invite code?",
-      message: `The code for ${invite.email} will stop working immediately.`,
-      confirmText: "Revoke",
-      destructive: true,
-    });
-    if (!confirmed) {
+  const showMessage: UserMessage = (message, tone = "success") => setBanner({ message, tone });
+
+  const select = (row: UserRow) => {
+    setBanner(null);
+    // Phones and tablets open accounts full screen (also the deep link).
+    if (!desktop && row.kind === "account") {
+      router.push({ pathname: "/users/[id]", params: { id: row.user.id } });
       return;
     }
+    setSelectedKey(row.key === selectedKey ? null : row.key);
+  };
+
+  const refresh = async () => {
+    setRefreshing(true);
     try {
-      await revokeInvite.mutateAsync(invite.id);
-    } catch (cause) {
-      showAlert("Could not revoke invite", errorMessage(cause, "Try again."));
+      await Promise.all([usersQuery.refetch(), directoryQuery.refetch(), invitesQuery.refetch()]);
+    } finally {
+      setRefreshing(false);
     }
   };
 
-  const copyCode = async (invite: Invite) => {
-    if (await copyText(invite.code)) {
-      setCopiedInviteId(invite.id);
-      if (copiedTimerRef.current) {
-        clearTimeout(copiedTimerRef.current);
-      }
-      copiedTimerRef.current = setTimeout(() => setCopiedInviteId(null), 2000);
-    }
-  };
+  const columns: TableColumn<UserRow>[] = [
+    {
+      key: "name",
+      header: "Name",
+      width: "lg",
+      grow: true,
+      render: (row) =>
+        row.kind === "account" ? (
+          <View className="gap-0.5">
+            <Text bold numberOfLines={1} variant="body">
+              {row.user.fullName}
+              {row.user.id === currentUserId ? " (you)" : ""}
+            </Text>
+            <Text numberOfLines={1} tone="muted" variant="caption">
+              {row.user.email || row.user.phone}
+            </Text>
+          </View>
+        ) : (
+          <View className="gap-0.5">
+            <Text bold numberOfLines={1} variant="body">
+              {row.invite.email}
+            </Text>
+            <Text numberOfLines={1} tone="muted" variant="caption">
+              Invite code{row.invite.specialty ? ` · ${row.invite.specialty}` : ""}
+            </Text>
+          </View>
+        ),
+    },
+    {
+      key: "role",
+      header: "Role",
+      width: "sm",
+      render: (row) => <AdminStatusChip status={row.kind === "account" ? row.user.role : row.invite.role} />,
+    },
+    {
+      key: "status",
+      header: "Status",
+      width: "md",
+      render: (row) => <AdminStatusChip status={row.kind === "account" ? accountStatus(row.user) : "invite-pending"} />,
+    },
+    {
+      key: "last-sign-in",
+      header: "Last sign-in",
+      width: "md",
+      render: (row) => (
+        <Text tone="muted" variant="body-compact">
+          {row.kind === "invite"
+            ? `Code sent ${format(parseISO(row.invite.createdAt), "d MMM")}`
+            : row.user.lastSignInAt
+              ? format(parseISO(row.user.lastSignInAt), "d MMM yyyy")
+              : "Never"}
+        </Text>
+      ),
+    },
+  ];
+
+  const rowLabel = (row: UserRow) =>
+    row.kind === "account"
+      ? `${row.user.fullName}${row.user.id === currentUserId ? " (you)" : ""}, ${row.user.role}, ${accountStatus(row.user).replace("-", " ")}`
+      : `Invite code for ${row.invite.email}, ${row.invite.role}, invite pending`;
+
+  const invitePanelContent =
+    selected?.kind === "invite" ? (
+      <InviteDetails invite={selected.invite} onMessage={showMessage} onRevoked={() => setSelectedKey(null)} />
+    ) : null;
+
+  const panel = !desktop ? undefined : selected?.kind === "account" ? (
+    <AccountPanel
+      key={selected.key}
+      isSelf={selected.user.id === currentUserId}
+      onClose={() => setSelectedKey(null)}
+      onMessage={showMessage}
+      user={selected.user}
+    />
+  ) : selected?.kind === "invite" ? (
+    <SidePanel closeLabel="Close invite details" onClose={() => setSelectedKey(null)} title={selected.invite.email}>
+      {invitePanelContent}
+    </SidePanel>
+  ) : undefined;
 
   return (
-    <View className="flex-1 bg-surface-muted">
-      <ShellHeader onBack={onBack} title="Users" />
-      <View className="gap-3 px-4 pb-3">
-        <View className="flex-row items-center gap-2">
-          <View className="min-w-0 flex-1">
-            <FormTextInput
-              accessibilityLabel="Search users"
-              autoCapitalize="none"
-              autoCorrect={false}
-              onChangeText={setInput}
-              placeholder="Name, email or phone"
-              value={input}
-            />
-          </View>
-          <Pressable
-            accessibilityLabel="Add user"
-            accessibilityRole="button"
-            className="min-h-12 flex-row items-center gap-2 rounded-xl bg-primary px-4 web:hover:opacity-90"
-            onPress={() => setAddOpen(true)}
-          >
-            <UserPlus color={colors.surface} size={18} />
-            <Text className="font-semibold text-surface">Add user</Text>
-          </Pressable>
-        </View>
-        <View className="flex-row flex-wrap items-center gap-2">
-          <ChoiceChips
-            accessibilityLabel="Show"
-            choices={roleFilters}
-            value={roleFilter}
-            onChange={setRoleFilter}
-          />
-          <Pressable
-            accessibilityLabel="Include inactive accounts"
-            accessibilityRole="switch"
-            accessibilityState={{ checked: showInactive }}
-            className={[
-              "min-h-11 justify-center rounded-full px-4 py-2 web:hover:opacity-90",
-              showInactive ? "border border-primary bg-surface" : "border border-ink-muted bg-surface",
-            ].join(" ")}
-            onPress={() => setShowInactive((value) => !value)}
-          >
-            <Text className={`text-sm font-semibold ${showInactive ? "text-primary" : "text-ink-muted"}`}>
-              {showInactive ? "Including inactive" : "Active only"}
-            </Text>
-          </Pressable>
-        </View>
-      </View>
+    <AdminScreen refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
+      <AdminPageHeader
+        actions={<Button icon={UserPlus} label="Invite staff" onPress={() => setInviteOpen(true)} size="compact" />}
+        subtitle="Every account that can sign in"
+        title="Users"
+      />
+      <StatusBanner message={banner?.message} onDismiss={() => setBanner(null)} tone={banner?.tone} />
 
-      {usersQuery.isPending ? (
-        <ScreenLoadingSkeleton>
-          <VisitListSkeleton count={4} />
-        </ScreenLoadingSkeleton>
-      ) : usersQuery.isError && !users ? (
-        <View className="flex-1 justify-center px-4">
-          <SchedulingStatePanel
-            message={errorMessage(usersQuery.error, "Could not load users.")}
-            onRetry={() => void usersQuery.refetch()}
-          />
-        </View>
-      ) : (
-        <ScrollView
-          contentContainerClassName="gap-3 px-4 pb-8"
-          contentInsetAdjustmentBehavior="automatic"
-          keyboardShouldPersistTaps="handled"
-          refreshControl={<RefreshControl refreshing={userRefreshing} onRefresh={() => void refresh()} />}
-        >
-          <RefreshErrorNotice
-            message={
-              usersQuery.isError
-                ? errorMessage(usersQuery.error, "Could not refresh users.")
-                : invitesQuery.isError
-                  ? errorMessage(invitesQuery.error, "Could not load invite codes.")
-                  : null
-            }
-          />
-          {banner ? (
-            <Text accessibilityLiveRegion="polite" className="text-sm text-available">
-              {banner}
-            </Text>
-          ) : null}
-
-          {pendingInvites.length > 0 ? (
-            <View className="gap-2">
-              <Text className="text-base font-semibold text-ink">
-                Pending invite codes ({pendingInvites.length})
-              </Text>
-              {pendingInvites.map((invite) => (
-                <Card key={invite.id} style={{ gap: 8 }}>
-                  <View className="gap-1">
-                    <Text className="text-sm font-semibold text-ink" selectable>
-                      {invite.email}
-                    </Text>
-                    <Text className="text-xs text-ink-muted">
-                      {roleLabels[invite.role]}
-                      {invite.specialty ? ` · ${invite.specialty}` : ""} · expires{" "}
-                      {format(parseISO(invite.expiresAt), "MMM d, yyyy")}
-                    </Text>
-                    <Text className="font-mono text-lg font-semibold tracking-widest text-ink" selectable>
-                      {invite.code}
-                    </Text>
-                  </View>
-                  <View className="flex-row gap-2">
-                    <Pressable
-                      accessibilityLabel={`Copy invite code for ${invite.email}`}
-                      accessibilityRole="button"
-                      className="min-h-11 flex-1 items-center justify-center rounded-xl border border-primary px-3 web:hover:opacity-90"
-                      onPress={() => void copyCode(invite)}
-                    >
-                      <Text className="text-sm font-semibold text-primary">
-                        {copiedInviteId === invite.id ? "Copied" : "Copy code"}
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      accessibilityLabel={`Revoke invite code for ${invite.email}`}
-                      accessibilityRole="button"
-                      accessibilityState={{ disabled: revokeInvite.isPending }}
-                      className="min-h-11 flex-1 items-center justify-center rounded-xl border border-ink-muted px-3 web:hover:opacity-90"
-                      disabled={revokeInvite.isPending}
-                      onPress={() => void revoke(invite)}
-                    >
-                      {revokeInvite.isPending && revokeInvite.variables === invite.id ? (
-                        <ActivityIndicator />
-                      ) : (
-                        <Text className="text-sm font-semibold text-ink-muted">Revoke</Text>
-                      )}
-                    </Pressable>
-                  </View>
-                </Card>
-              ))}
+      <SidePanelLayout
+        main={
+          <>
+            <View className="gap-3">
+              <FilterPills
+                accessibilityLabel="Show"
+                onChange={(next) => {
+                  setFilter(next);
+                  setSelectedKey(null);
+                }}
+                pills={filterLabels.map((pill) => ({ ...pill, count: counts?.[pill.value] }))}
+                value={filter}
+              />
+              <FormTextInput
+                accessibilityLabel="Search users by name, email or phone"
+                autoCapitalize="none"
+                autoCorrect={false}
+                onChangeText={setInput}
+                placeholder="Search name, email or phone"
+                value={input}
+              />
+              {directoryQuery.data?.truncated ? (
+                <Text tone="muted" variant="caption">
+                  Counts and the Deactivated list cover the newest {directoryQuery.data.users.length} accounts.
+                </Text>
+              ) : null}
             </View>
-          ) : null}
 
-          <Text className="text-xs text-ink-muted">
-            {search.trim() ? "Matching accounts" : "Newest accounts first"}
-          </Text>
-          {!users || users.length === 0 ? (
-            <EmptyState
+            <RefreshErrorNotice
               message={
-                search.trim() || roleFilter !== "all" || !showInactive
-                  ? "No users match."
-                  : "No users yet."
+                listQuery.isError && listQuery.data
+                  ? errorText(listQuery.error, "Could not refresh users.")
+                  : invitesQuery.isError
+                    ? errorText(invitesQuery.error, "Could not load invite codes.")
+                    : null
               }
             />
-          ) : (
-            users.map((user) => (
-              <Pressable
-                key={user.id}
-                accessibilityLabel={`Open ${user.fullName}`}
-                accessibilityRole="button"
-                className="web:hover:opacity-95"
-                onPress={() => router.push({ pathname: "/users/[id]", params: { id: user.id } })}
-              >
-                <Card style={{ gap: 6 }}>
-                  <View className="gap-0.5">
-                    <Text className="text-base font-semibold text-ink" numberOfLines={1}>
-                      {user.fullName}
-                    </Text>
-                    <Text className="text-sm text-ink-muted" numberOfLines={1}>
-                      {user.email}
-                    </Text>
-                  </View>
-                  <UserBadgeRow user={user} />
-                </Card>
-              </Pressable>
-            ))
-          )}
 
-          {usersQuery.hasNextPage ? (
-            <Pressable
-              accessibilityLabel="Load more users"
-              accessibilityRole="button"
-              accessibilityState={{ busy: usersQuery.isFetchingNextPage }}
-              className="min-h-12 items-center justify-center rounded-xl border border-primary px-4 web:hover:opacity-90"
-              disabled={usersQuery.isFetchingNextPage}
-              onPress={() => void usersQuery.fetchNextPage()}
-            >
-              <Text className="font-semibold text-primary">
-                {usersQuery.isFetchingNextPage ? "Loading…" : "Load more"}
-              </Text>
-            </Pressable>
-          ) : null}
-        </ScrollView>
-      )}
+            {listQuery.isPending ? (
+              <CardSkeleton lines={6} />
+            ) : listQuery.isError && !listQuery.data ? (
+              <ErrorState message={errorText(listQuery.error, "Could not load users.")} onRetry={() => void listQuery.refetch()} />
+            ) : (
+              <Table
+                accessibilityLabel="Users"
+                columns={columns}
+                empty={
+                  <Text tone="muted" variant="body">
+                    {search.trim() || filter !== "all" ? "No users match." : "No users yet."}
+                  </Text>
+                }
+                onRowPress={select}
+                rowAccessibilityLabel={rowLabel}
+                rowKey={(row) => row.key}
+                rows={rows}
+                selectedKey={desktop ? selectedKey : null}
+              />
+            )}
 
-      <AddUserSheet open={addOpen} onOpenChange={setAddOpen} onInvited={setBanner} />
-    </View>
+            {filter !== "deactivated" && usersQuery.hasNextPage ? (
+              <Button
+                className="self-start"
+                label="Load more"
+                loading={usersQuery.isFetchingNextPage}
+                loadingLabel="Loading…"
+                onPress={() => void usersQuery.fetchNextPage()}
+                size="compact"
+                variant="secondary"
+              />
+            ) : null}
+          </>
+        }
+        panel={panel}
+      />
+
+      {!desktop ? (
+        <Sheet
+          onOpenChange={(open) => {
+            if (!open) setSelectedKey(null);
+          }}
+          open={selected?.kind === "invite"}
+          title={selected?.kind === "invite" ? selected.invite.email : "Invite"}
+        >
+          {invitePanelContent}
+        </Sheet>
+      ) : null}
+
+      <InviteStaffDialog onInvited={(message) => showMessage(message)} onOpenChange={setInviteOpen} open={inviteOpen} />
+    </AdminScreen>
   );
 }

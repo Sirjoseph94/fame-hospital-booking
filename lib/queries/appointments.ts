@@ -1,17 +1,14 @@
 import {
-  useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { format } from "date-fns";
 
 import type { DoctorAgendaVisit } from "@/lib/doctor-agenda-helpers";
 import { invalidateScheduling, queryKeys } from "@/lib/query/keys";
 import { QUEUE_REFRESH_MS } from "@/lib/queries/visit-flow";
 import {
   schedulingService,
-  type AppointmentListFilter,
   type BookSessionInput,
 } from "@/lib/services/scheduling";
 import type { Appointment } from "@/types/scheduling";
@@ -62,56 +59,6 @@ export function useDoctorAgenda(
         ];
       });
     },
-  });
-}
-
-export interface AdminAppointmentRow extends Appointment {
-  startsAt: string;
-  endsAt: string;
-  beneficiaryName: string;
-  doctorName: string;
-  proxyTag?: string;
-}
-
-const ADMIN_PAGE_SIZE = 50;
-
-/** Admin appointment list: server-filtered, newest first, paged. */
-export function useAdminAppointments(filter: AppointmentListFilter) {
-  return useInfiniteQuery({
-    queryKey: queryKeys.appointments.admin(filter),
-    initialPageParam: 0,
-    queryFn: async ({ pageParam }) => {
-      const page = await schedulingService.listAppointmentsPage({
-        filter,
-        todayYmd: format(new Date(), "yyyy-MM-dd"),
-        offset: pageParam,
-        limit: ADMIN_PAGE_SIZE,
-      });
-      const contextById = await schedulingService.enrichDoctorAgendaVisits(
-        page.items,
-      );
-      const rows: AdminAppointmentRow[] = page.items.flatMap((appointment) => {
-        if (!appointment.startsAt || !appointment.endsAt) {
-          return [];
-        }
-        const context = contextById.get(appointment.id);
-        return [
-          {
-            ...appointment,
-            startsAt: appointment.startsAt,
-            endsAt: appointment.endsAt,
-            beneficiaryName: context?.beneficiaryName ?? "Patient",
-            proxyTag: context?.proxyTag,
-          },
-        ];
-      });
-      // Offset counts server rows, not rendered rows (some may be skipped).
-      return {
-        rows,
-        nextOffset: page.hasMore ? pageParam + page.items.length : undefined,
-      };
-    },
-    getNextPageParam: (lastPage) => lastPage.nextOffset,
   });
 }
 

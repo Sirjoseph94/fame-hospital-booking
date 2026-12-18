@@ -57,7 +57,7 @@ function SheetHeader({ title, onClose, showHandle }: { title: string; onClose: (
  *   Web: a bottom card on phones, a centred dialog on wide screens (Esc closes).
  * Content scrolls and stays above the keyboard; there is always a Close button.
  */
-export function Sheet({ open, onOpenChange, title, accessibilityLabel, children }: SheetProps) {
+export function Sheet({ open, onOpenChange, title, accessibilityLabel, footer, children }: SheetProps) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const close = () => onOpenChange(false);
@@ -77,12 +77,17 @@ export function Sheet({ open, onOpenChange, title, accessibilityLabel, children 
             <ScrollView
               automaticallyAdjustKeyboardInsets
               contentContainerClassName="gap-4 px-5 pt-3"
-              contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
+              contentContainerStyle={{ paddingBottom: footer ? 24 : insets.bottom + 24 }}
               keyboardDismissMode="interactive"
               keyboardShouldPersistTaps="handled"
             >
               {children}
             </ScrollView>
+            {footer ? (
+              <View className="border-t border-line px-5 pt-3" style={{ paddingBottom: insets.bottom + 12 }}>
+                {footer}
+              </View>
+            ) : null}
           </KeyboardAvoidingView>
         </View>
       </Modal>
@@ -122,6 +127,7 @@ export function Sheet({ open, onOpenChange, title, accessibilityLabel, children 
           <ScrollView contentContainerClassName="gap-4 px-5 pb-6 pt-3" keyboardShouldPersistTaps="handled">
             {children}
           </ScrollView>
+          {footer ? <View className="border-t border-line px-5 pb-3 pt-3">{footer}</View> : null}
         </View>
       </KeyboardAvoidingView>
     </Modal>

@@ -96,7 +96,7 @@ export default function BookConfirmationScreen() {
         });
         setResultSession(draft.session);
         setResult({ kind: "booked", appointment });
-        AccessibilityInfo.announceForAccessibility("Your place is booked.");
+        AccessibilityInfo.announceForAccessibility("Your appointment is booked.");
       }
     } catch (cause) {
       const message =
@@ -141,9 +141,9 @@ export default function BookConfirmationScreen() {
         <Button
           disabled={!draft.session}
           disabledHint="Choose a session"
-          label={waitlistMode ? "Join the waitlist" : "Book my place"}
+          label={waitlistMode ? "Join the waitlist" : "Book appointment"}
           loading={submitting}
-          loadingLabel={waitlistMode ? "Joining the waitlist…" : "Booking your place…"}
+          loadingLabel={waitlistMode ? "Joining the waitlist…" : "Booking your appointment…"}
           onPress={() => void submit()}
         />
       }
@@ -209,7 +209,7 @@ export default function BookConfirmationScreen() {
             changeStep("/book/session");
           }}
           onRetry={errorCode === "NETWORK_ERROR" ? () => void submit() : undefined}
-          title={waitlistMode ? "Couldn't join the waitlist" : "Couldn't book this place"}
+          title={waitlistMode ? "Couldn't join the waitlist" : "Couldn't book this appointment"}
         />
       ) : null}
     </BookingStep>
@@ -348,7 +348,7 @@ function BookedResult({
             ? `We'll remind ${who} the evening before and on the day.`
             : "You'll find it in My visits."
         }
-        title="Your place is booked"
+        title="Your appointment is booked"
       />
       <SessionTicket
         doctorName={doctorName}

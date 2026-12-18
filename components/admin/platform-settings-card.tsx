@@ -1,8 +1,13 @@
 import { useState, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, Switch, Text, View } from "react-native";
+import { View } from "react-native";
 
+import { StatusBanner } from "@/components/admin/status-banner";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { CardSkeleton } from "@/components/ui/skeleton";
 import { FormTextInput } from "@/components/ui/form-text-input";
+import { SwitchRow } from "@/components/ui/switch-row";
+import { Text } from "@/components/ui/text";
 import { useHospitalSettings, useUpdateSettings } from "@/lib/queries/hospital-settings";
 import {
   SETTING_LIMITS,
@@ -10,10 +15,9 @@ import {
   type EditableSettings,
   type HospitalSettings,
 } from "@/lib/services/hospital-settings";
-import { colors } from "@/lib/theme-colors";
 
 type NumberKey = keyof typeof SETTING_LIMITS;
-type ToggleKey = "remindersEnabled" | "autoNoShow" | "waitlistEnabled";
+type ToggleKey = "reminderEveningEnabled" | "reminderMorningEnabled" | "autoNoShow" | "waitlistEnabled";
 /** Numbers are edited as text so a field can be cleared while typing. */
 type Draft = Record<NumberKey, string> & Record<ToggleKey, boolean>;
 
@@ -21,10 +25,12 @@ function toDraft(settings: HospitalSettings): Draft {
   return {
     bookingWindowDays: String(settings.bookingWindowDays),
     checkInOpensMinutes: String(settings.checkInOpensMinutes),
+    checkInClosesMinutes: String(settings.checkInClosesMinutes),
     reminderEveningHour: String(settings.reminderEveningHour),
     reminderMorningHour: String(settings.reminderMorningHour),
     noShowAfterMinutes: String(settings.noShowAfterMinutes),
-    remindersEnabled: settings.remindersEnabled,
+    reminderEveningEnabled: settings.reminderEveningEnabled,
+    reminderMorningEnabled: settings.reminderMorningEnabled,
     autoNoShow: settings.autoNoShow,
     waitlistEnabled: settings.waitlistEnabled,
   };
@@ -35,21 +41,23 @@ function fromDraft(draft: Draft): EditableSettings {
   return {
     bookingWindowDays: num(draft.bookingWindowDays),
     checkInOpensMinutes: num(draft.checkInOpensMinutes),
+    checkInClosesMinutes: num(draft.checkInClosesMinutes),
     reminderEveningHour: num(draft.reminderEveningHour),
     reminderMorningHour: num(draft.reminderMorningHour),
     noShowAfterMinutes: num(draft.noShowAfterMinutes),
-    remindersEnabled: draft.remindersEnabled,
+    remindersEnabled: draft.reminderEveningEnabled || draft.reminderMorningEnabled,
+    reminderEveningEnabled: draft.reminderEveningEnabled,
+    reminderMorningEnabled: draft.reminderMorningEnabled,
     autoNoShow: draft.autoNoShow,
     waitlistEnabled: draft.waitlistEnabled,
   };
 }
 
-/** "18" → "6:00 PM". */
+/** "18" → "18:00". */
 function hourLabel(value: string): string {
   const hour = Number(value);
   if (!Number.isInteger(hour) || hour < 0 || hour > 23) return "";
-  const suffix = hour >= 12 ? "PM" : "AM";
-  return `${hour % 12 === 0 ? 12 : hour % 12}:00 ${suffix}`;
+  return `${String(hour).padStart(2, "0")}:00`;
 }
 
 function NumberRow({
@@ -71,57 +79,35 @@ function NumberRow({
 }) {
   return (
     <View className={`gap-1 ${disabled ? "opacity-50" : ""}`}>
-      <Text className="text-sm font-medium text-ink">{label}</Text>
+      <Text bold variant="body">
+        {label}
+      </Text>
       <View className="flex-row items-center gap-3">
         <FormTextInput
           accessibilityHint={`From ${limits.min} to ${limits.max}`}
           accessibilityLabel={label}
-          className="w-24 text-center"
+          className="w-col-xs text-center"
           editable={!disabled}
           kind="number"
           maxLength={3}
           onChangeText={(text) => onChange(text.replace(/[^\d]/g, ""))}
           value={value}
         />
-        <Text className="min-w-0 flex-1 text-sm text-ink-muted">{unit}</Text>
+        <Text className="min-w-0 flex-1" tone="muted" variant="body-compact">
+          {unit}
+        </Text>
       </View>
-      <Text className="text-xs text-ink-muted">{help}</Text>
-    </View>
-  );
-}
-
-function ToggleRow({
-  label,
-  help,
-  value,
-  onChange,
-}: {
-  label: string;
-  help: string;
-  value: boolean;
-  onChange: (value: boolean) => void;
-}) {
-  return (
-    <View className="flex-row items-center gap-3">
-      <View className="min-w-0 flex-1 gap-0.5">
-        <Text className="text-base font-medium text-ink">{label}</Text>
-        <Text className="text-xs text-ink-muted">{help}</Text>
-      </View>
-      <Switch
-        accessibilityLabel={label}
-        onValueChange={onChange}
-        thumbColor={colors.surface}
-        trackColor={{ false: "#CBD5E1", true: colors.primary }}
-        value={value}
-      />
+      <Text tone="muted" variant="caption">
+        {help}
+      </Text>
     </View>
   );
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <View className="gap-3 border-t border-surface-muted pt-3">
-      <Text accessibilityRole="header" className="text-sm font-semibold uppercase tracking-wide text-ink-muted">
+    <View className="gap-3 border-t border-divider pt-4">
+      <Text accessibilityRole="header" tone="muted" variant="admin-header">
         {title}
       </Text>
       {children}
@@ -129,7 +115,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** Admin: booking window, check-in, reminders, no-shows and the waitlist. */
+/** Admin: booking window, check-in window, reminders, automatic no-shows and the waitlist. */
 export function PlatformSettingsCard() {
   const settingsQuery = useHospitalSettings();
   const update = useUpdateSettings();
@@ -139,15 +125,17 @@ export function PlatformSettingsCard() {
 
   const saved = settingsQuery.data;
   if (!saved) {
-    return (
-      <Card style={{ gap: 12 }}>
-        <Text className="text-base font-semibold text-ink">Booking & visits</Text>
-        {settingsQuery.isError ? (
-          <Text className="text-sm text-danger">Could not load the settings. Pull to refresh.</Text>
-        ) : (
-          <ActivityIndicator color={colors.primary} />
-        )}
+    return settingsQuery.isError ? (
+      <Card className="gap-2 p-5">
+        <Text accessibilityRole="header" variant="admin-section">
+          Booking and check-in
+        </Text>
+        <Text tone="danger" variant="body-compact">
+          Could not load the settings. Pull to refresh.
+        </Text>
       </Card>
+    ) : (
+      <CardSkeleton lines={6} />
     );
   }
 
@@ -177,12 +165,12 @@ export function PlatformSettingsCard() {
   };
 
   return (
-    <Card style={{ gap: 12 }}>
+    <Card className="gap-4 p-5">
       <View className="gap-1">
-        <Text accessibilityRole="header" className="text-base font-semibold text-ink">
-          Booking & visits
+        <Text accessibilityRole="header" variant="admin-section">
+          Booking and check-in
         </Text>
-        <Text className="text-sm text-ink-muted">
+        <Text tone="muted" variant="caption">
           Times are in the hospital time zone ({saved.timeZone}).
         </Text>
       </View>
@@ -196,110 +184,108 @@ export function PlatformSettingsCard() {
           unit="days ahead"
           value={value.bookingWindowDays}
         />
-        <ToggleRow
-          help="When a session is full, patients can join its waitlist and are booked automatically if a place frees up."
+        <SwitchRow
+          description="When a session is full, patients can join its waitlist and are booked automatically if a place frees up."
           label="Waitlist"
-          onChange={(next) => set("waitlistEnabled", next)}
+          onValueChange={(next) => set("waitlistEnabled", next)}
           value={value.waitlistEnabled}
         />
       </Section>
 
       <Section title="Check-in">
         <NumberRow
-          help="How early patients can check in at reception before a session starts."
+          help="How early patients can check in (poster or reception) before a session starts."
           label="Check-in opens"
           limits={SETTING_LIMITS.checkInOpensMinutes}
           onChange={(text) => set("checkInOpensMinutes", text)}
-          unit="minutes before the session"
+          unit="minutes before the start"
           value={value.checkInOpensMinutes}
+        />
+        <NumberRow
+          help="Nobody can check in after this, patients or staff. 0 keeps check-in open until the session ends."
+          label="Check-in closes"
+          limits={SETTING_LIMITS.checkInClosesMinutes}
+          onChange={(text) => set("checkInClosesMinutes", text)}
+          unit="minutes before the end"
+          value={value.checkInClosesMinutes}
         />
       </Section>
 
-      <Section title="Reminders">
-        <ToggleRow
-          help="By the channels each patient has turned on (push, SMS, email)."
-          label="Send visit reminders"
-          onChange={(next) => set("remindersEnabled", next)}
-          value={value.remindersEnabled}
+      <Section title="Reminders and no-shows">
+        <SwitchRow
+          description="Sent by the channels each patient has turned on (push, SMS, email)."
+          label="Evening-before reminder"
+          onValueChange={(next) => set("reminderEveningEnabled", next)}
+          value={value.reminderEveningEnabled}
         />
         <NumberRow
-          disabled={!value.remindersEnabled}
-          help={`Reminders for tomorrow's visits go out from this hour, for three hours (12–21).`}
-          label="Evening-before reminder"
+          disabled={!value.reminderEveningEnabled}
+          help="Reminders for tomorrow's visits go out from this hour, for three hours (12–21)."
+          label="Evening reminder time"
           limits={SETTING_LIMITS.reminderEveningHour}
           onChange={(text) => set("reminderEveningHour", text)}
           unit={hourLabel(value.reminderEveningHour) || "hour (24-hour clock)"}
           value={value.reminderEveningHour}
         />
+        <SwitchRow
+          description="A reminder on the day of the visit, before the session starts."
+          label="On-the-day reminder"
+          onValueChange={(next) => set("reminderMorningEnabled", next)}
+          value={value.reminderMorningEnabled}
+        />
         <NumberRow
-          disabled={!value.remindersEnabled}
+          disabled={!value.reminderMorningEnabled}
           help="Same-day reminders go out from this hour until the session starts (5–11)."
-          label="Morning reminder"
+          label="On-the-day reminder time"
           limits={SETTING_LIMITS.reminderMorningHour}
           onChange={(text) => set("reminderMorningHour", text)}
           unit={hourLabel(value.reminderMorningHour) || "hour (24-hour clock)"}
           value={value.reminderMorningHour}
         />
-      </Section>
-
-      <Section title="No-shows">
-        <ToggleRow
-          help="Booked patients who never check in are recorded as no-shows after their session, and told they missed it."
-          label="Record no-shows automatically"
-          onChange={(next) => set("autoNoShow", next)}
+        <SwitchRow
+          description="Booked patients who never check in are recorded as no-shows after their session, and told they missed it."
+          label="Automatic no-shows"
+          onValueChange={(next) => set("autoNoShow", next)}
           value={value.autoNoShow}
         />
         <NumberRow
           disabled={!value.autoNoShow}
           help="Wait this long after a session ends before recording no-shows."
-          label="Grace period"
+          label="No-shows recorded after"
           limits={SETTING_LIMITS.noShowAfterMinutes}
           onChange={(text) => set("noShowAfterMinutes", text)}
-          unit="minutes after the session"
+          unit="minutes after the end"
           value={value.noShowAfterMinutes}
         />
       </Section>
 
-      {error ? (
-        <Text accessibilityLiveRegion="assertive" className="text-sm text-danger">
-          {error}
-        </Text>
-      ) : null}
-      {message ? (
-        <Text accessibilityLiveRegion="polite" className="text-sm text-available">
-          {message}
-        </Text>
-      ) : null}
-      <View className="flex-row gap-2">
-        <Pressable
-          accessibilityLabel="Save booking and visit settings"
-          accessibilityRole="button"
-          accessibilityState={{ disabled: !dirty || update.isPending, busy: update.isPending }}
-          className={[
-            "min-h-12 flex-1 items-center justify-center rounded-xl px-4 web:hover:opacity-90",
-            dirty ? "bg-primary" : "bg-ink-muted opacity-60",
-          ].join(" ")}
-          disabled={!dirty || update.isPending}
-          onPress={() => void save()}
-        >
-          <Text className="text-base font-semibold text-surface">
-            {update.isPending ? "Saving…" : "Save settings"}
+      {error ? <StatusBanner message={error} tone="error" /> : null}
+      {message && !dirty ? <StatusBanner message={message} onDismiss={() => setMessage(null)} /> : null}
+      {dirty ? (
+        <View accessibilityLiveRegion="polite" className="flex-row flex-wrap items-center gap-3 rounded-control bg-paper p-3">
+          <Text bold className="min-w-0 flex-1" variant="body-compact">
+            Unsaved changes
           </Text>
-        </Pressable>
-        {dirty ? (
-          <Pressable
-            accessibilityLabel="Discard changes"
-            accessibilityRole="button"
-            className="min-h-12 items-center justify-center rounded-xl border border-ink-muted px-4 web:hover:opacity-90"
+          <Button
+            disabled={update.isPending}
+            label="Discard"
             onPress={() => {
               setDraft(null);
               setError(null);
             }}
-          >
-            <Text className="text-base font-semibold text-ink">Discard</Text>
-          </Pressable>
-        ) : null}
-      </View>
+            size="compact"
+            variant="secondary"
+          />
+          <Button
+            accessibilityLabel="Save booking and check-in settings"
+            label="Save changes"
+            loading={update.isPending}
+            loadingLabel="Saving…"
+            onPress={() => void save()}
+            size="compact"
+          />
+        </View>
+      ) : null}
     </Card>
   );
 }

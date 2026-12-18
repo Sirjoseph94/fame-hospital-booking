@@ -8,15 +8,30 @@ export interface ReportCounts {
   cancelled: number;
 }
 
+/** Computed in SQL, one decimal, null when there's nothing to divide by. */
+export interface ReportRates {
+  /** Scheduled (not cancelled) sessions dated in the range, and their places. */
+  sessions: number;
+  capacity: number;
+  /** Seen / booked. */
+  attendancePct: number | null;
+  /** No-shows / (seen + no-shows). */
+  noShowPct: number | null;
+  /** Booked / places. */
+  placesFilledPct: number | null;
+}
+
 export interface VisitReport {
   fromYmd: string;
   toYmd: string;
-  totals: ReportCounts & {
-    upcoming: number;
-    avgWaitMinutes: number | null;
-    avgVisitMinutes: number | null;
-  };
-  doctors: (ReportCounts & { doctorId: string; name: string; avgWaitMinutes: number | null })[];
+  totals: ReportCounts &
+    ReportRates & {
+      upcoming: number;
+      avgWaitMinutes: number | null;
+      avgVisitMinutes: number | null;
+    };
+  doctors: (ReportCounts &
+    ReportRates & { doctorId: string; name: string; specialty?: string; avgWaitMinutes: number | null })[];
   days: { dateYmd: string; booked: number; seen: number; noShow: number }[];
 }
 
@@ -41,6 +56,16 @@ const n = (value: unknown) => (typeof value === "number" ? value : Number(value 
 const nOrNull = (value: unknown) =>
   value === null || value === undefined || Number.isNaN(Number(value)) ? null : Number(value);
 
+function mapRates(row: Json): ReportRates {
+  return {
+    sessions: n(row.sessions),
+    capacity: n(row.capacity),
+    attendancePct: nOrNull(row.attendance_pct),
+    noShowPct: nOrNull(row.no_show_pct),
+    placesFilledPct: nOrNull(row.places_filled_pct),
+  };
+}
+
 export function mapReport(payload: Json): VisitReport {
   const totals = (payload.totals ?? {}) as Json;
   return {
@@ -54,15 +79,18 @@ export function mapReport(payload: Json): VisitReport {
       upcoming: n(totals.upcoming),
       avgWaitMinutes: nOrNull(totals.avg_wait_minutes),
       avgVisitMinutes: nOrNull(totals.avg_visit_minutes),
+      ...mapRates(totals),
     },
     doctors: ((payload.doctors ?? []) as Json[]).map((row) => ({
       doctorId: String(row.doctor_id ?? ""),
       name: String(row.name ?? "Doctor"),
+      specialty: typeof row.specialty === "string" && row.specialty ? row.specialty : undefined,
       booked: n(row.booked),
       seen: n(row.seen),
       noShow: n(row.no_show),
       cancelled: n(row.cancelled),
       avgWaitMinutes: nOrNull(row.avg_wait_minutes),
+      ...mapRates(row),
     })),
     days: ((payload.days ?? []) as Json[]).map((row) => ({
       dateYmd: String(row.date ?? ""),

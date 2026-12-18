@@ -15,4 +15,8 @@ export declare const typeScale: {
   readonly caption: Step;
   readonly overline: Step;
   readonly ticket: Step;
+  readonly "admin-title": Step;
+  readonly "admin-section": Step;
+  readonly "admin-header": Step;
+  readonly "admin-chip": Step;
 };
