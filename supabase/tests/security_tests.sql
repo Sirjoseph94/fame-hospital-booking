@@ -1291,4 +1291,527 @@ select t.ok((select specialty = 'Oncology' and department = 'Outpatients' and is
   and (select status from public.doctor_invites where code = 'DOCINV03') = 'accepted',
   'doctor invite creates the doctor row and is marked accepted');
 
+-- =================================================================== admin console
+-- Hospital clock pinned to about midday (an Etc/GMT zone chosen from the UTC
+-- hour), so check-in and reminder windows are deterministic. Dates below are
+-- hospital dates (t.today). D3 = doctor, P2 (e1) / P3 (e2) / Q (b2) patients.
+reset role;
+select set_config('request.jwt.claims', '', false);
+do $$
+declare
+  v_offset int := 12 - extract(hour from now() at time zone 'UTC')::int;
+begin
+  update public.hospital_settings
+  set time_zone = case
+        when v_offset > 0 then 'Etc/GMT-' || v_offset
+        when v_offset < 0 then 'Etc/GMT+' || -v_offset
+        else 'Etc/GMT'
+      end,
+      check_in_opens_minutes = 120,
+      check_in_closes_minutes = 240
+  where id = 1;
+end $$;
+select set_config('t.today', public.hospital_now()::date::text, false);
+select t.ok(extract(hour from public.hospital_now()) between 12 and 13, 'hospital clock pinned to midday for these tests');
+
+create temp table ac (k text primary key, v uuid);
+grant all on ac to public;
+-- X: today 09:00–15:00 (check-in open by the clock); Y: today 16:00–17:00
+-- (not started); Z: tomorrow; W: yesterday (over).
+insert into public.clinic_sessions (id, doctor_id, session_date, start_time, end_time, capacity) values
+  ('00000000-0000-0000-0000-0000000008a1', '00000000-0000-0000-0000-0000000000d3', current_setting('t.today')::date, '09:00', '15:00', 10),
+  ('00000000-0000-0000-0000-0000000008a2', '00000000-0000-0000-0000-0000000000d3', current_setting('t.today')::date, '16:00', '17:00', 10),
+  ('00000000-0000-0000-0000-0000000008a3', '00000000-0000-0000-0000-0000000000d3', current_setting('t.today')::date + 1, '09:00', '10:00', 10),
+  ('00000000-0000-0000-0000-0000000008a4', '00000000-0000-0000-0000-0000000000d3', current_setting('t.today')::date - 1, '09:00', '10:00', 10);
+
+-- ---------------------------------------------------------------- admin RPCs are admin-only
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a1","email":"p@x.test","role":"authenticated"}', false);
+set role authenticated;
+do $$
+declare
+  f text;
+begin
+  foreach f in array array[
+    'select * from public.admin_appointments(''today'')',
+    'select * from public.admin_appointment_counts(''today'')',
+    'select * from public.admin_patient_directory()',
+    'select * from public.admin_roster_staff()',
+    'select * from public.admin_session_cancellations()',
+    'select * from public.admin_activity()',
+    'select * from public.staff_session_queue(''00000000-0000-0000-0000-0000000008a1'')'
+  ]
+  loop
+    begin
+      execute f;
+      raise exception 'FAIL: patient ran %', f;
+    exception when insufficient_privilege then null;
+    end;
+  end loop;
+  raise notice 'PASS: patients cannot call the admin console RPCs';
+end $$;
+reset role;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000d3","email":"d3@x.test","role":"authenticated"}', false);
+set role authenticated;
+do $$
+declare
+  f text;
+begin
+  foreach f in array array[
+    'select * from public.admin_appointments(''today'')',
+    'select * from public.admin_appointment_counts(''today'')',
+    'select * from public.admin_patient_directory()',
+    'select * from public.admin_roster_staff()',
+    'select * from public.admin_session_cancellations()',
+    'select * from public.admin_activity()'
+  ]
+  loop
+    begin
+      execute f;
+      raise exception 'FAIL: doctor ran %', f;
+    exception when insufficient_privilege then null;
+    end;
+  end loop;
+  raise notice 'PASS: doctors cannot call the admin console RPCs';
+end $$;
+reset role;
+select set_config('request.jwt.claims', '', false);
+set role anon;
+do $$ begin
+  begin
+    perform * from public.admin_appointments('today');
+    raise exception 'FAIL: anon listed appointments';
+  exception when insufficient_privilege then raise notice 'PASS: anon cannot call admin_appointments'; end;
+end $$;
+reset role;
+select t.ok(not has_function_privilege('authenticated', 'public.admin_appointment_rows(text, text)', 'execute')
+  and not has_function_privilege('authenticated', 'public.log_activity(text, text, text, uuid, jsonb, uuid)', 'execute'),
+  'internal helpers (appointment rows, log_activity) are not callable by clients');
+
+-- ---------------------------------------------------------------- session series
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000ad","email":"a@x.test","role":"authenticated"}', false);
+set role authenticated;
+create temp table series_res as
+select public.create_clinic_sessions('00000000-0000-0000-0000-0000000000d3', current_setting('t.today')::date + 40, 2,
+  array[extract(dow from current_setting('t.today')::date + 40)::int], '16:00', '17:00', 5) as j;
+grant select on series_res to public;
+select t.ok(((select j from series_res)->>'created')::int = 2 and (select j from series_res)->>'series_id' is not null,
+  'weekly creation returns its series id');
+select t.ok((select count(*) = 2
+                and count(distinct series_id) = 1
+                and bool_and(series_id = ((select j from series_res)->>'series_id')::uuid)
+                and bool_and(series_weekdays = array[extract(dow from current_setting('t.today')::date + 40)::smallint])
+                and bool_and(series_weeks = 2)
+             from public.clinic_sessions
+             where doctor_id = '00000000-0000-0000-0000-0000000000d3' and start_time = '16:00'
+               and session_date in (current_setting('t.today')::date + 40, current_setting('t.today')::date + 47)),
+  'weekly sessions share a series id, weekdays and week count');
+select t.ok((public.create_clinic_sessions('00000000-0000-0000-0000-0000000000d3', current_setting('t.today')::date + 50, 1,
+  array[extract(dow from current_setting('t.today')::date + 50)::int, extract(dow from current_setting('t.today')::date + 51)::int,
+        extract(dow from current_setting('t.today')::date + 50)::int], '16:00', '17:00', 5)->>'created')::int = 2,
+  'two weekdays in one week create two sessions');
+select t.ok((select count(distinct series_id) = 1 and bool_and(cardinality(series_weekdays) = 2) and bool_and(series_weeks = 1)
+             from public.clinic_sessions
+             where doctor_id = '00000000-0000-0000-0000-0000000000d3' and start_time = '16:00'
+               and session_date in (current_setting('t.today')::date + 50, current_setting('t.today')::date + 51)),
+  'several weekdays form a series (weekdays de-duplicated)');
+select t.ok((public.create_clinic_sessions('00000000-0000-0000-0000-0000000000d3', current_setting('t.today')::date + 55, 1,
+  array[extract(dow from current_setting('t.today')::date + 55)::int], '16:00', '17:00', 5)->>'series_id') is null,
+  'one-off creation has no series id');
+select t.ok((select series_id is null and series_weekdays is null and series_weeks is null
+             from public.clinic_session_availability
+             where doctor_id = '00000000-0000-0000-0000-0000000000d3' and session_date = current_setting('t.today')::date + 55),
+  'one-off session: series fields are null in availability');
+select t.ok((select series_weeks = 2 from public.clinic_session_availability
+             where doctor_id = '00000000-0000-0000-0000-0000000000d3' and session_date = current_setting('t.today')::date + 47
+               and start_time = '16:00'),
+  'availability exposes the series rule');
+select t.ok((select count(*) from public.admin_audit_log
+             where action = 'sessions_created' and category = 'session'
+               and actor_id = '00000000-0000-0000-0000-0000000000ad'
+               and (metadata->>'created')::int = 2
+               and metadata->>'series_id' = (select j from series_res)->>'series_id') = 1,
+  'a weekly batch is one "sessions created" activity entry');
+reset role;
+
+-- ---------------------------------------------------------------- bookings, check-in closing time, checked_in_by
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000c1","email":"p2@x.test","role":"authenticated"}', false);
+set role authenticated;
+insert into ac values ('p2_x', (public.book_session('00000000-0000-0000-0000-0000000008a1', '00000000-0000-0000-0000-0000000000e1')->>'appointment_id')::uuid);
+select t.ok(public.check_in_visit((select v from ac where k = 'p2_x'), (select code from code))->>'code' = 'CHECK_IN_CLOSED',
+  'check-in closes N minutes before the session ends');
+reset role;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000c2","email":"p3@x.test","role":"authenticated"}', false);
+set role authenticated;
+insert into ac values ('p3_x', (public.book_session('00000000-0000-0000-0000-0000000008a1', '00000000-0000-0000-0000-0000000000e2')->>'appointment_id')::uuid);
+reset role;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000ad","email":"a@x.test","role":"authenticated"}', false);
+set role authenticated;
+select t.ok(public.advance_visit((select v from ac where k = 'p3_x'), 'arrive')->>'code' = 'CHECK_IN_CLOSED',
+  'staff check-in follows the same closing time');
+update public.hospital_settings set check_in_closes_minutes = 0 where id = 1;
+do $$ begin
+  begin
+    update public.hospital_settings set check_in_closes_minutes = 241 where id = 1;
+    raise exception 'FAIL: closing time over 240 minutes accepted';
+  exception when check_violation then raise notice 'PASS: check-in closing time is 0–240 minutes'; end;
+end $$;
+reset role;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000c1","email":"p2@x.test","role":"authenticated"}', false);
+set role authenticated;
+select t.ok((public.check_in_visit((select v from ac where k = 'p2_x'), (select code from code))->>'success')::boolean,
+  '0 minutes: check-in stays open until the session ends');
+select t.ok((public.get_queue_status((select v from ac where k = 'p2_x'))->>'check_in_closes_at')::timestamp
+            = current_setting('t.today')::date + time '15:00',
+  'queue status reports when check-in closes');
+reset role;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000ad","email":"a@x.test","role":"authenticated"}', false);
+set role authenticated;
+select t.ok((public.advance_visit((select v from ac where k = 'p3_x'), 'arrive')->>'success')::boolean, 'admin marks P3 arrived');
+reset role;
+select t.ok((select checked_in_by from public.appointments where id = (select v from ac where k = 'p2_x')) = '00000000-0000-0000-0000-0000000000c1',
+  'checked_in_by is the patient for a poster check-in');
+select t.ok((select checked_in_by from public.appointments where id = (select v from ac where k = 'p3_x')) = '00000000-0000-0000-0000-0000000000ad',
+  'checked_in_by is the staff member for a reception check-in');
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000d3","email":"d3@x.test","role":"authenticated"}', false);
+set role authenticated;
+update public.appointments set checked_in_by = '00000000-0000-0000-0000-0000000000d3' where id = (select v from ac where k = 'p2_x');
+reset role;
+select t.ok((select checked_in_by from public.appointments where id = (select v from ac where k = 'p2_x')) = '00000000-0000-0000-0000-0000000000c1',
+  'checked_in_by cannot be rewritten directly');
+
+-- ---------------------------------------------------------------- activity: booking and check-in
+select t.ok(exists (select 1 from public.admin_audit_log
+                    where action = 'booking_created' and category = 'booking' and target_id = (select v from ac where k = 'p2_x')
+                      and actor_id = '00000000-0000-0000-0000-0000000000c1'
+                      and metadata->>'session_id' = '00000000-0000-0000-0000-0000000008a1'
+                      and metadata->>'beneficiary_id' = '00000000-0000-0000-0000-0000000000e1'),
+  'a booking writes a "booking created" entry (actor = patient)');
+select t.ok(exists (select 1 from public.admin_audit_log
+                    where action = 'checked_in' and category = 'check_in' and target_id = (select v from ac where k = 'p3_x')
+                      and actor_id = '00000000-0000-0000-0000-0000000000ad'
+                      and (metadata->>'by_staff')::boolean and (metadata->>'queue_number')::int = 2),
+  'a reception check-in writes a "checked in" entry (by staff, with queue number)');
+select t.ok(exists (select 1 from public.admin_audit_log
+                    where action = 'checked_in' and target_id = (select v from ac where k = 'p2_x')
+                      and not (metadata->>'by_staff')::boolean),
+  'a poster check-in is logged as by the patient');
+
+-- ---------------------------------------------------------------- access needs + reception queue
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000c2","email":"p3@x.test","role":"authenticated"}', false);
+set role authenticated;
+update public.beneficiaries set access_needs = 'Wheelchair user' where id = '00000000-0000-0000-0000-0000000000e2';
+select t.ok((select access_needs from public.beneficiaries where id = '00000000-0000-0000-0000-0000000000e2') = 'Wheelchair user',
+  'account holder sets access needs');
+do $$ begin
+  begin
+    update public.beneficiaries set access_needs = repeat('x', 201) where id = '00000000-0000-0000-0000-0000000000e2';
+    raise exception 'FAIL: 201-character access needs accepted';
+  exception when check_violation then raise notice 'PASS: access needs are at most 200 characters'; end;
+end $$;
+reset role;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000d3","email":"d3@x.test","role":"authenticated"}', false);
+set role authenticated;
+select t.ok((select access_needs from public.beneficiaries where id = '00000000-0000-0000-0000-0000000000e2') = 'Wheelchair user',
+  'the patient''s doctor sees their access needs');
+create temp table sq as select * from public.staff_session_queue('00000000-0000-0000-0000-0000000008a1');
+grant select on sq to public;
+select t.ok((select count(*) from sq) = 2
+  and (select array_agg(queue_number order by queue_number) from sq) = array[1, 2]
+  and (select bool_and(queue_state = 'waiting') from sq),
+  'staff queue lists both arrivals in arrival order');
+select t.ok((select access_needs = 'Wheelchair user' and year_of_birth = 1990 and dob = '1990-01-01'
+                    and holder_name is null and checked_in_by_staff
+             from sq where appointment_id = (select v from ac where k = 'p3_x')),
+  'staff queue shows access needs, year of birth and a staff check-in');
+select t.ok((select not checked_in_by_staff from sq where appointment_id = (select v from ac where k = 'p2_x')),
+  'staff queue shows a self check-in');
+reset role;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000d1","email":"d@x.test","role":"authenticated"}', false);
+set role authenticated;
+select t.ok(not exists (select 1 from public.beneficiaries where id = '00000000-0000-0000-0000-0000000000e2'),
+  'another doctor cannot read the access needs');
+do $$ begin
+  begin
+    perform * from public.staff_session_queue('00000000-0000-0000-0000-0000000008a1');
+    raise exception 'FAIL: other doctor read the queue';
+  exception when insufficient_privilege then raise notice 'PASS: another doctor cannot read this session''s queue'; end;
+end $$;
+reset role;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a2","email":"q@x.test","role":"authenticated"}', false);
+set role authenticated;
+select t.ok(not exists (select 1 from public.beneficiaries where id = '00000000-0000-0000-0000-0000000000e2'),
+  'an unrelated patient cannot read the access needs');
+reset role;
+
+-- ---------------------------------------------------------------- session cancelled: activity + notified count
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000ad","email":"a@x.test","role":"authenticated"}', false);
+set role authenticated;
+select t.ok((public.create_clinic_sessions('00000000-0000-0000-0000-0000000000d3', current_setting('t.today')::date + 30, 1,
+  array[extract(dow from current_setting('t.today')::date + 30)::int], '16:00', '17:00', 5)->>'created')::int = 1,
+  'admin creates a session to cancel');
+insert into ac select 'cx', id from public.clinic_sessions
+  where doctor_id = '00000000-0000-0000-0000-0000000000d3' and session_date = current_setting('t.today')::date + 30 and start_time = '16:00';
+reset role;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000c1","email":"p2@x.test","role":"authenticated"}', false);
+set role authenticated;
+insert into ac values ('p2_cx', (public.book_session((select v from ac where k = 'cx'), '00000000-0000-0000-0000-0000000000e1')->>'appointment_id')::uuid);
+reset role;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000ad","email":"a@x.test","role":"authenticated"}', false);
+set role authenticated;
+select t.ok((public.cancel_clinic_session((select v from ac where k = 'cx'), 'Doctor unwell')->>'cancelled_bookings')::int = 1,
+  'admin cancels the booked session');
+select t.ok(exists (select 1 from public.admin_audit_log
+                    where action = 'session_cancelled' and category = 'session' and target_id = (select v from ac where k = 'cx')
+                      and actor_id = '00000000-0000-0000-0000-0000000000ad'
+                      and metadata->>'reason' = 'Doctor unwell' and (metadata->>'bookings_cancelled')::int = 1),
+  'cancelling a session writes one "session cancelled" entry with the booking count');
+select t.ok(not exists (select 1 from public.admin_audit_log
+                        where action = 'booking_cancelled' and target_id = (select v from ac where k = 'p2_cx')),
+  'its bookings are not logged one by one');
+create temp table canc as select * from public.admin_session_cancellations(current_setting('t.today')::date + 30);
+grant select on canc to public;
+select t.ok((select cancelled_bookings = 1 and patients_to_notify = 1 and patients_notified = 0 and patients_pending = 1
+                    and cancel_reason = 'Doctor unwell'
+             from canc where session_id = (select v from ac where k = 'cx')),
+  'cancellations: 1 booking, 1 patient to tell, still pending');
+reset role;
+update public.notification_deliveries set status = 'sent'
+where appointment_id = (select v from ac where k = 'p2_cx') and event_type = 'visit_cancelled' and channel = 'push';
+update public.notification_deliveries set status = 'skipped'
+where appointment_id = (select v from ac where k = 'p2_cx') and event_type = 'visit_cancelled' and channel <> 'push';
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000ad","email":"a@x.test","role":"authenticated"}', false);
+set role authenticated;
+select t.ok((select patients_notified = 1 and patients_pending = 0 and patients_not_reached = 0
+             from public.admin_session_cancellations(current_setting('t.today')::date + 30)
+             where session_id = (select v from ac where k = 'cx')),
+  'cancellations: a patient reached on any channel counts as notified');
+reset role;
+
+-- ---------------------------------------------------------------- reminders (separate switches) + automatic no-show
+reset role;
+select set_config('request.jwt.claims', '', false);
+insert into public.appointments (id, patient_id, account_holder_id, beneficiary_id, doctor_id, session_id, appointment_date, start_time, status, created_at) values
+  ('00000000-0000-0000-0000-0000000009a2', '00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000c1',
+   '00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-0000000000d3', '00000000-0000-0000-0000-0000000008a2',
+   current_setting('t.today')::date, '16:00', 'confirmed', now() - interval '2 hours'),
+  ('00000000-0000-0000-0000-0000000009a3', '00000000-0000-0000-0000-0000000000c2', '00000000-0000-0000-0000-0000000000c2',
+   '00000000-0000-0000-0000-0000000000e2', '00000000-0000-0000-0000-0000000000d3', '00000000-0000-0000-0000-0000000008a3',
+   current_setting('t.today')::date + 1, '09:00', 'confirmed', now() - interval '2 hours'),
+  ('00000000-0000-0000-0000-0000000009a4', '00000000-0000-0000-0000-0000000000a2', '00000000-0000-0000-0000-0000000000a2',
+   '00000000-0000-0000-0000-0000000000b2', '00000000-0000-0000-0000-0000000000d3', '00000000-0000-0000-0000-0000000008a4',
+   current_setting('t.today')::date - 1, '09:00', 'confirmed', now() - interval '2 days');
+select t.ok((select reminder_evening_enabled and reminder_morning_enabled and reminders_enabled
+             from public.hospital_settings where id = 1),
+  'reminder switches start from reminders_enabled (on)');
+update public.hospital_settings
+set reminder_evening_hour = 12, reminder_morning_hour = 7,
+    reminder_evening_enabled = false, reminder_morning_enabled = true
+where id = 1;
+select t.ok((select reminders_enabled from public.hospital_settings where id = 1),
+  'reminders_enabled stays on while one switch is on');
+create temp table hk1 as select public.run_visit_housekeeping() as j;
+select t.ok(((select j from hk1)->>'reminders_evening')::int = 0 and ((select j from hk1)->>'reminders_morning')::int >= 1,
+  'evening switch off, morning on: only on-the-day reminders are sent');
+select t.ok((select reminder_same_day_at is not null from public.appointments where id = '00000000-0000-0000-0000-0000000009a2')
+  and (select reminder_day_before_at is null from public.appointments where id = '00000000-0000-0000-0000-0000000009a3'),
+  'the on-the-day visit was reminded, tomorrow''s was not');
+select t.ok(exists (select 1 from public.admin_audit_log
+                    where action = 'reminders_sent' and category = 'automatic' and actor_id is null
+                      and metadata->>'kind' = 'morning'
+                      and (metadata->>'count')::int = ((select j from hk1)->>'reminders_morning')::int),
+  'one "reminders sent" entry per run with the count');
+select t.ok((select status = 'no_show' from public.appointments where id = '00000000-0000-0000-0000-0000000009a4'),
+  'housekeeping marks yesterday''s missed visit a no-show');
+select t.ok(exists (select 1 from public.admin_audit_log
+                    where action = 'visit_no_show' and category = 'automatic' and actor_id is null
+                      and target_id = '00000000-0000-0000-0000-0000000009a4'),
+  'an automatic no-show writes an "automatic" entry');
+update public.hospital_settings set reminder_evening_enabled = true, reminder_morning_enabled = false where id = 1;
+create temp table hk2 as select public.run_visit_housekeeping() as j;
+select t.ok(((select j from hk2)->>'reminders_evening')::int >= 1
+  and ((select j from hk2)->>'reminders_morning')::int = 0
+  and (select reminder_day_before_at is not null from public.appointments where id = '00000000-0000-0000-0000-0000000009a3'),
+  'evening switch on, morning off: the evening-before reminder is sent');
+update public.hospital_settings set reminders_enabled = false where id = 1;
+select t.ok((select not reminder_evening_enabled and not reminder_morning_enabled from public.hospital_settings where id = 1),
+  'switching reminders_enabled off (older clients) turns both off');
+update public.hospital_settings set reminders_enabled = true where id = 1;
+select t.ok((select reminder_evening_enabled and reminder_morning_enabled from public.hospital_settings where id = 1),
+  'and on again turns both on');
+
+-- ---------------------------------------------------------------- activity log is read-only for clients
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000ad","email":"a@x.test","role":"authenticated"}', false);
+set role authenticated;
+do $$ begin
+  begin
+    insert into public.admin_audit_log (action, target_type, category) values ('fake', 'x', 'staff');
+    raise exception 'FAIL: admin inserted into the activity log';
+  exception when insufficient_privilege then raise notice 'PASS: even admins cannot write the activity log directly'; end;
+  begin
+    perform public.log_activity('staff', 'fake', 'x', null, '{}', null);
+    raise exception 'FAIL: admin called log_activity';
+  exception when insufficient_privilege then raise notice 'PASS: log_activity is not callable by clients'; end;
+end $$;
+select t.ok((select count(*) from public.admin_activity('check_in', 200)) >= 3
+  and (select bool_and(category = 'check_in') from public.admin_activity('check_in', 200)),
+  'admin reads activity filtered by category');
+select t.ok((select actor_name = 'Admin' and patient_name = 'Remi' and doctor_name = 'Doc Three' and actor_role = 'admin'
+             from public.admin_activity('check_in', 200)
+             where action = 'checked_in' and target_id = (select v from ac where k = 'p3_x')),
+  'activity resolves actor, patient and doctor names');
+select t.ok((select bool_and(category = 'settings') from public.admin_activity(null, 200) where action like 'hospital_%_updated')
+  and (select bool_and(category = 'accounts') from public.admin_activity(null, 200) where action = 'user_role_changed')
+  and (select bool_and(category = 'staff') from public.admin_activity(null, 200) where action = 'user_invited'),
+  'existing audit actions map to Settings / Accounts / Staff');
+select t.ok((select target_name from public.admin_activity(null, 200)
+             where action = 'user_role_changed' and target_id = '00000000-0000-0000-0000-0000000001a1' limit 1) = 'Una Admin',
+  'profile actions resolve the account name');
+do $$ begin
+  begin
+    perform * from public.admin_activity('nonsense');
+    raise exception 'FAIL: unknown category accepted';
+  exception when invalid_parameter_value then raise notice 'PASS: unknown activity category is rejected'; end;
+end $$;
+reset role;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000c1","email":"p2@x.test","role":"authenticated"}', false);
+set role authenticated;
+select t.ok(not exists (select 1 from public.admin_audit_log), 'patients cannot read the activity log');
+reset role;
+
+-- ---------------------------------------------------------------- admin appointments
+-- A waiting waitlist entry on the full upcoming session 6a3.
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000c1","email":"p2@x.test","role":"authenticated"}', false);
+set role authenticated;
+insert into ac values ('p2_wait2', (public.join_waitlist('00000000-0000-0000-0000-0000000006a3', '00000000-0000-0000-0000-0000000000e1')->>'entry_id')::uuid);
+reset role;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000ad","email":"a@x.test","role":"authenticated"}', false);
+set role authenticated;
+do $$
+declare
+  p text;
+  c record;
+  n int;
+begin
+  foreach p in array array['today', 'upcoming', 'past'] loop
+    select * into c from public.admin_appointment_counts(p);
+    select count(*) into n from public.admin_appointments(p, null, null, 200);
+    perform t.ok(c.total = n and c.total = c.booked + c.checked_in + c.seen + c.no_show + c.cancelled + c.waitlist,
+      format('appointment counts match the rows (%s)', p));
+    select count(*) into n from public.admin_appointments(p, 'cancelled', null, 200);
+    perform t.ok(n = c.cancelled, format('status filter matches its count (%s, cancelled)', p));
+  end loop;
+end $$;
+select t.ok((select count(*) from public.admin_appointments('today', 'checked_in', null, 200)
+             where id in ((select v from ac where k = 'p2_x'), (select v from ac where k = 'p3_x'))) = 2,
+  'checked-in visits today show as checked_in');
+select t.ok((select status = 'booked' from public.admin_appointments('today', null, null, 200)
+             where id = '00000000-0000-0000-0000-0000000009a2'),
+  'a confirmed visit not yet arrived shows as booked');
+select t.ok((select kind = 'waitlist' and status = 'waitlist' and waitlist_position = 1 and patient_name = 'Pia'
+                    and doctor_name = 'Doc Three' and specialty = 'GP' and year_of_birth = 1990
+             from public.admin_appointments('upcoming', 'waitlist', null, 200)
+             where id = (select v from ac where k = 'p2_wait2')),
+  'waitlist entries appear as "waitlist" rows with their place');
+select t.ok((select status = 'no_show' from public.admin_appointments('past', 'no_show', null, 200)
+             where id = '00000000-0000-0000-0000-0000000009a4'),
+  'past no-shows are listed under past');
+select t.ok((select bool_and(doctor_name = 'Doc Three') and count(*) > 0 from public.admin_appointments('upcoming', null, 'doc three', 200)),
+  'search by doctor name');
+select t.ok((select bool_and(relationship = 'child' and holder_name = 'Pat Renamed') and count(*) > 0
+             from public.admin_appointments('upcoming', null, 'Pat Renamed', 200) where patient_name = 'Kiddo'),
+  'search by account holder name; family rows carry the holder''s name');
+select t.ok((select count(*) from public.admin_appointments('upcoming', null, '%', 200)) = 0
+  and (select total from public.admin_appointment_counts('upcoming', '%')) = 0,
+  'appointment search treats % literally');
+do $$ begin
+  begin
+    perform * from public.admin_appointments('yesterday');
+    raise exception 'FAIL: unknown period accepted';
+  exception when invalid_parameter_value then raise notice 'PASS: unknown appointment period is rejected'; end;
+  begin
+    perform * from public.admin_appointments('today', 'lost');
+    raise exception 'FAIL: unknown status accepted';
+  exception when invalid_parameter_value then raise notice 'PASS: unknown appointment status is rejected'; end;
+end $$;
+reset role;
+
+-- ---------------------------------------------------------------- patient directory + roster
+create temp table expect_pia as
+select count(*) filter (where status = 'completed')::int as seen,
+       count(*) filter (where status = 'no_show')::int as no_show,
+       max(appointment_date) filter (where status = 'completed') as last_visit
+from public.appointments where account_holder_id = '00000000-0000-0000-0000-0000000000c1';
+grant select on expect_pia to public;
+create temp table expect_d3 as
+select count(*)::int as n from public.clinic_sessions
+where doctor_id = '00000000-0000-0000-0000-0000000000d3' and status = 'scheduled'
+  and session_date between date_trunc('week', public.hospital_now())::date and date_trunc('week', public.hospital_now())::date + 6;
+grant select on expect_d3 to public;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000ad","email":"a@x.test","role":"authenticated"}', false);
+set role authenticated;
+select t.ok((select visit_count = (select seen from expect_pia) and no_show_count = (select no_show from expect_pia)
+                    and visit_count >= 1 and no_show_count >= 1
+                    and last_visit_date is not distinct from (select last_visit from expect_pia)
+                    and dob = '1990-01-01' and email = 'p2@x.test' and total_count = 1
+             from public.admin_patient_directory('Pia')),
+  'patient directory: visits, no-shows, last visit and date of birth');
+select t.ok((select full_name from public.admin_patient_directory('+15551234567')) = 'Pat Renamed',
+  'patient directory searches by phone');
+select t.ok(not exists (select 1 from public.admin_patient_directory(null, 100) where id = '00000000-0000-0000-0000-0000000000d3'),
+  'patient directory lists patients only');
+select t.ok((select role = 'doctor' and specialty = 'GP' and email = 'd3@x.test' and sessions_this_week = (select n from expect_d3)
+             from public.admin_roster_staff() where id = '00000000-0000-0000-0000-0000000000d3'),
+  'roster: doctor with email, specialty and sessions this week');
+select t.ok((select role = 'admin' and sessions_this_week is null from public.admin_roster_staff()
+             where id = '00000000-0000-0000-0000-0000000000ad')
+  and not exists (select 1 from public.admin_roster_staff() where role = 'patient'),
+  'roster: admins included (no session count), patients excluded');
+reset role;
+
+-- ---------------------------------------------------------------- visit report
+create temp table expect_rep as
+select
+  (select count(*)::int from public.appointments a join public.clinic_sessions s on s.id = a.session_id
+   where a.appointment_date between current_setting('t.today')::date - 7 and current_setting('t.today')::date + 60
+     and s.status <> 'cancelled' and a.status = 'cancelled') as cancelled_kept,
+  (select count(*)::int from public.appointments a
+   where a.session_id is not null and a.status = 'cancelled'
+     and a.appointment_date between current_setting('t.today')::date - 7 and current_setting('t.today')::date + 60) as cancelled_all,
+  (select count(*)::int from public.appointments a join public.clinic_sessions s on s.id = a.session_id
+   where a.appointment_date between current_setting('t.today')::date - 7 and current_setting('t.today')::date + 60
+     and s.status <> 'cancelled' and a.status <> 'cancelled') as booked,
+  (select sum(capacity)::int from public.clinic_sessions
+   where session_date between current_setting('t.today')::date - 7 and current_setting('t.today')::date + 60
+     and status = 'scheduled') as capacity;
+grant select on expect_rep to public;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000ad","email":"a@x.test","role":"authenticated"}', false);
+set role authenticated;
+create temp table rep2 as select public.visit_report(current_setting('t.today')::date - 7, current_setting('t.today')::date + 60) as j;
+grant select on rep2 to public;
+select t.ok((select j->'totals' from rep2) ?& array['booked', 'seen', 'no_show', 'cancelled', 'upcoming', 'avg_wait_minutes', 'avg_visit_minutes']
+  and (select bool_and(d ?& array['doctor_id', 'name', 'booked', 'seen', 'no_show', 'cancelled', 'avg_wait_minutes'])
+       from jsonb_array_elements((select j->'doctors' from rep2)) d)
+  and (select bool_and(d ?& array['date', 'booked', 'seen', 'no_show'])
+       from jsonb_array_elements((select j->'days' from rep2)) d),
+  'visit report keeps every existing field');
+select t.ok(((select j->'totals'->>'cancelled' from rep2))::int = (select cancelled_kept from expect_rep)
+  and (select cancelled_all > cancelled_kept from expect_rep),
+  'visit report leaves out visits on cancelled sessions');
+select t.ok(((select j->'totals'->>'booked' from rep2))::int = (select booked from expect_rep)
+  and ((select j->'totals'->>'capacity' from rep2))::int = (select capacity from expect_rep)
+  and ((select j->'totals'->>'places_filled_pct' from rep2))::numeric
+      = round(100.0 * (select booked from expect_rep) / (select capacity from expect_rep), 1),
+  'visit report: places filled = booked places / capacity of non-cancelled sessions');
+select t.ok(((select j->'totals'->>'attendance_pct' from rep2))::numeric
+      = round(100.0 * ((select j->'totals'->>'seen' from rep2))::int / ((select j->'totals'->>'booked' from rep2))::int, 1)
+  and ((select j->'totals'->>'sessions' from rep2))::int > 0,
+  'visit report: attendance = seen / booked, with a session count');
+select t.ok((select d->>'specialty' = 'GP' and (d->>'sessions')::int > 0 and d ? 'places_filled_pct' and d ? 'no_show_pct'
+             from jsonb_array_elements((select j->'doctors' from rep2)) d
+             where d->>'doctor_id' = '00000000-0000-0000-0000-0000000000d3'),
+  'visit report: per-doctor sessions, specialty and rates');
+reset role;
+
+update public.hospital_settings set time_zone = current_setting('TimeZone') where id = 1;
+
 \echo ALL TESTS PASSED
