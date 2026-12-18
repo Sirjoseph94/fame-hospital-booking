@@ -32,7 +32,7 @@ interface NavItem {
 }
 
 const navItems: readonly NavItem[] = [
-  { href: "/today", label: "Today", Icon: CalendarDays },
+  { href: "/dashboard", label: "Today", Icon: CalendarDays },
   { href: "/reception", label: "Reception", Icon: ClipboardList, nested: ["/session/"] },
   { href: "/appointments", label: "Appointments", Icon: CalendarRange },
   { href: "/patients", label: "Patients", Icon: Contact, nested: ["/patient/"] },

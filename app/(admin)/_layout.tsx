@@ -5,7 +5,7 @@ import { RoleGuard } from "@/components/role-guard";
 import { colors } from "@/lib/theme-colors";
 
 export const unstable_settings = {
-  anchor: "today",
+  anchor: "dashboard",
 };
 
 /**
@@ -18,7 +18,7 @@ export default function AdminLayout() {
     <RoleGuard role="admin">
       <AdminShell>
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.paper } }}>
-          <Stack.Screen name="today" options={{ title: "Today" }} />
+          <Stack.Screen name="dashboard" options={{ title: "Today" }} />
           <Stack.Screen name="reception" options={{ title: "Reception" }} />
           <Stack.Screen name="appointments" options={{ title: "Appointments" }} />
           <Stack.Screen name="patients" options={{ title: "Patients" }} />

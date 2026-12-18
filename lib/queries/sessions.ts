@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { buildCapacityRows } from "@/lib/admin-capacity";
 import { invalidateScheduling, queryKeys } from "@/lib/query/keys";
 import {
   schedulingService,
@@ -32,17 +31,11 @@ export function useDoctorSessions(
   });
 }
 
-/** Admin capacity for one day: each doctor's sessions and how full they are. */
-export function useCapacity(dateYmd: string) {
+/** Every doctor's sessions on one day, any status (admin Today). */
+export function useSessionsOnDate(dateYmd: string) {
   return useQuery({
-    queryKey: queryKeys.sessions.day(dateYmd),
-    queryFn: async () => {
-      const [doctors, sessions] = await Promise.all([
-        schedulingService.listDoctors(),
-        schedulingService.listSessionsOnDate(dateYmd),
-      ]);
-      return buildCapacityRows(doctors, sessions);
-    },
+    queryKey: [...queryKeys.sessions.day(dateYmd), "list"],
+    queryFn: () => schedulingService.listSessionsOnDate(dateYmd),
   });
 }
 

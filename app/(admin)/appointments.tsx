@@ -1,80 +1,91 @@
-import { useState } from "react";
-import {
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  Text,
-  View,
-} from "react-native";
+import { useEffect, useState } from "react";
+import { RefreshControl, View } from "react-native";
+import { format, parseISO } from "date-fns";
 
-import { MoveSessionSheet } from "@/components/patient/move-session-sheet";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
-import { Card } from "@/components/ui/card";
-import { EmptyState } from "@/components/ui/empty-state";
-import { SchedulingStatePanel } from "@/components/ui/scheduling-state-panel";
-import {
-  ScreenLoadingSkeleton,
-  VisitListSkeleton,
-} from "@/components/ui/skeleton";
+import { AdminScreen } from "@/components/admin/admin-screen";
+import { AdminStatusChip, type AdminStatus } from "@/components/admin/admin-status-chip";
+import { FilterPills } from "@/components/admin/filter-pills";
+import { StatusBanner } from "@/components/admin/status-banner";
+import { MoveSessionSheet } from "@/components/patient/move-session-sheet";
+import { Button } from "@/components/ui/button";
+import { ErrorState } from "@/components/ui/error-state";
+import { FormTextInput } from "@/components/ui/form-text-input";
 import { RefreshErrorNotice } from "@/components/ui/refresh-error-notice";
-import { confirmAsync, showAlert } from "@/lib/confirm";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { CardSkeleton } from "@/components/ui/skeleton";
+import { Table, type TableColumn } from "@/components/ui/table";
+import { Text } from "@/components/ui/text";
+import { formatSessionRange } from "@/lib/admin-sessions";
+import { appointmentNote } from "@/lib/reception";
+import { confirmAsync } from "@/lib/confirm";
 import { useNow } from "@/lib/hooks/use-now";
-import {
-  useAdminAppointments,
-  useCancelAppointment,
-  type AdminAppointmentRow,
-} from "@/lib/queries/appointments";
+import { useAdminAppointmentCounts, useAdminAppointmentList } from "@/lib/queries/admin-console";
+import { useCancelAppointment } from "@/lib/queries/appointments";
 import { queryKeys } from "@/lib/query/keys";
 import { useRefreshOnFocus } from "@/lib/query/use-refresh-on-focus";
-import { formatSessionWhen } from "@/lib/session-groups";
-import {
-  SchedulingError,
-  type AppointmentListFilter,
-} from "@/lib/services/scheduling";
-import { visitStatusLabel } from "@/lib/visit-status-label";
+import type { AdminAppointment, AdminAppointmentStatus, AdminPeriod } from "@/lib/services/admin-console";
+import { SchedulingError } from "@/lib/services/scheduling";
 
-type AppointmentFilter = AppointmentListFilter;
+type StatusFilter = AdminAppointmentStatus | "all";
 
-const filters: { id: AppointmentFilter; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "today", label: "Today" },
-  { id: "upcoming", label: "Upcoming" },
-  { id: "missed", label: "No-shows" },
-  { id: "cancelled", label: "Cancelled" },
+const statusPills: { value: StatusFilter; label: string; countKey: "total" | "booked" | "checkedIn" | "seen" | "noShow" | "cancelled" | "waitlist" }[] = [
+  { value: "all", label: "All", countKey: "total" },
+  { value: "booked", label: "Booked", countKey: "booked" },
+  { value: "checked_in", label: "Checked in", countKey: "checkedIn" },
+  { value: "seen", label: "Seen", countKey: "seen" },
+  { value: "no_show", label: "No-show", countKey: "noShow" },
+  { value: "cancelled", label: "Cancelled", countKey: "cancelled" },
+  { value: "waitlist", label: "On waitlist", countKey: "waitlist" },
 ];
 
-function loadErrorMessage(cause: unknown): string {
-  return cause instanceof SchedulingError
-    ? cause.message
-    : "Could not load appointments.";
+function chipFor(row: AdminAppointment): AdminStatus {
+  switch (row.status) {
+    case "checked_in":
+      return row.calledAt ? "with-doctor" : "checked-in";
+    case "no_show":
+      return "no-show";
+    case "waitlist":
+      return "on-waitlist";
+    default:
+      return row.status;
+  }
 }
 
+function errorText(cause: unknown, fallback: string): string {
+  return cause instanceof Error ? cause.message : fallback;
+}
+
+/** Admin: every booking and waitlist entry by day range and status, with search; change session or cancel. */
 export default function AdminAppointmentsScreen() {
-  const [filter, setFilter] = useState<AppointmentFilter>("all");
-  const [userRefreshing, setUserRefreshing] = useState(false);
-  const [moveTarget, setMoveTarget] = useState<AdminAppointmentRow | null>(null);
-  const [banner, setBanner] = useState<string | null>(null);
+  const [period, setPeriod] = useState<AdminPeriod>("today");
+  const [status, setStatus] = useState<StatusFilter>("all");
+  const [input, setInput] = useState("");
+  const [search, setSearch] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
+  const [moveTarget, setMoveTarget] = useState<AdminAppointment | null>(null);
+  const [banner, setBanner] = useState<{ message: string; tone: "success" | "error" } | null>(null);
   const cancelMutation = useCancelAppointment();
   // Actions disappear once a visit's session has ended.
   const now = useNow(60_000);
 
-  // Each filter has its own cache entry, so switching filters never shows
-  // another filter's rows (or a late response for one).
-  const appointmentsQuery = useAdminAppointments(filter);
-  useRefreshOnFocus([queryKeys.appointments.admin(filter)]);
+  // Search after typing pauses.
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(input), 300);
+    return () => clearTimeout(timer);
+  }, [input]);
 
-  const rows = appointmentsQuery.data?.pages.flatMap((page) => page.rows) ?? [];
-  const { hasNextPage, isFetchingNextPage } = appointmentsQuery;
-  // A failed refresh or "Load more" keeps the rows already shown.
-  const inlineError =
-    appointmentsQuery.isError && appointmentsQuery.data
-      ? loadErrorMessage(appointmentsQuery.error)
-      : null;
+  const listQuery = useAdminAppointmentList(period, status === "all" ? null : status, search);
+  const countsQuery = useAdminAppointmentCounts(period, search);
+  useRefreshOnFocus([queryKeys.appointments.all]);
 
-  const cancelBooking = async (appointment: AdminAppointmentRow) => {
+  const rows = listQuery.data?.pages.flatMap((page) => page.rows) ?? [];
+  const counts = countsQuery.data;
+
+  const cancelBooking = async (row: AdminAppointment) => {
     const confirmed = await confirmAsync({
       title: "Cancel this booking?",
-      message: `${appointment.beneficiaryName} with ${appointment.doctorName}, ${formatSessionWhen(appointment)}. The patient will be notified.`,
+      message: `${row.patientName} with ${row.doctorName}, ${format(parseISO(row.sessionDate), "EEE d MMM")}. The patient will be notified.`,
       confirmText: "Cancel booking",
       cancelText: "Keep booking",
       destructive: true,
@@ -84,176 +95,198 @@ export default function AdminAppointmentsScreen() {
     }
     setBanner(null);
     try {
-      await cancelMutation.mutateAsync(appointment.id);
-      setBanner(`Cancelled ${appointment.beneficiaryName}'s booking.`);
+      await cancelMutation.mutateAsync(row.id);
+      setBanner({ message: `Cancelled ${row.patientName}'s booking.`, tone: "success" });
     } catch (cause) {
-      showAlert(
-        "Cancel failed",
-        cause instanceof SchedulingError ? cause.message : "Could not cancel the booking.",
-      );
+      setBanner({
+        message: cause instanceof SchedulingError ? cause.message : "Could not cancel the booking.",
+        tone: "error",
+      });
     }
   };
 
   const refresh = async () => {
-    setUserRefreshing(true);
+    setRefreshing(true);
     try {
-      await appointmentsQuery.refetch();
+      await Promise.all([listQuery.refetch(), countsQuery.refetch()]);
     } finally {
-      setUserRefreshing(false);
+      setRefreshing(false);
     }
   };
 
-  return (
-    <View className="flex-1 bg-surface-muted">
-      <AdminPageHeader inset title="Appointments" />
-
-      {appointmentsQuery.isPending ? (
-        <ScreenLoadingSkeleton>
-          <VisitListSkeleton count={4} />
-        </ScreenLoadingSkeleton>
-      ) : appointmentsQuery.isError && !appointmentsQuery.data ? (
-        <View className="flex-1 justify-center px-4">
-          <SchedulingStatePanel
-            message={loadErrorMessage(appointmentsQuery.error)}
-            onRetry={() => void appointmentsQuery.refetch()}
-          />
-        </View>
-      ) : (
-        <ScrollView
-          contentContainerClassName="w-full max-w-admin gap-3 self-center px-4 pb-8 pt-2 md:px-8"
-          contentInsetAdjustmentBehavior="automatic"
-          refreshControl={
-            <RefreshControl
-              refreshing={userRefreshing}
-              onRefresh={() => void refresh()}
-            />
-          }
-        >
-          <View className="flex-row flex-wrap gap-2">
-            {filters.map((option) => {
-              const selected = filter === option.id;
-              return (
-                <Pressable
-                  key={option.id}
-                  accessibilityLabel={`Filter ${option.label}`}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  className={`min-h-11 rounded-full px-4 py-2 ${
-                    selected ? "bg-primary" : "border border-ink-muted bg-surface"
-                  }`}
-                  onPress={() => {
-                    if (option.id !== filter) {
-                      setFilter(option.id);
-                    }
-                  }}
-                >
-                  <Text
-                    className={`text-sm font-semibold ${
-                      selected ? "text-surface" : "text-ink-muted"
-                    }`}
-                  >
-                    {option.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
+  const columns: TableColumn<AdminAppointment>[] = [
+    {
+      key: "patient",
+      header: "Patient",
+      width: "lg",
+      grow: true,
+      render: (row) => {
+        const note = appointmentNote(row);
+        return (
+          <View className="gap-0.5">
+            <Text bold selectable variant="body">
+              {row.patientName}
+            </Text>
+            {note ? (
+              <Text selectable tone="muted" variant="caption">
+                {note}
+              </Text>
+            ) : null}
           </View>
-
-          <RefreshErrorNotice message={inlineError} />
-          {banner ? (
-            <Text accessibilityLiveRegion="polite" className="text-sm text-primary">
-              {banner}
+        );
+      },
+    },
+    {
+      key: "doctor",
+      header: "Doctor",
+      width: "lg",
+      render: (row) => (
+        <View className="gap-0.5">
+          <Text selectable variant="body-compact">
+            {row.doctorName}
+          </Text>
+          {row.specialty ? (
+            <Text tone="muted" variant="caption">
+              {row.specialty}
             </Text>
           ) : null}
-
-          {rows.length === 0 ? (
-            <EmptyState message="No appointments match this filter." />
-          ) : (
-            rows.map((appointment) => {
-              const when = formatSessionWhen(appointment);
-              return (
-                <Card key={appointment.id} style={{ gap: 8 }}>
-                  <View className="flex-row items-start justify-between gap-3">
-                    <View className="min-w-0 flex-1 gap-1">
-                      <Text className="text-base font-semibold text-ink" selectable>
-                        {appointment.beneficiaryName}
-                      </Text>
-                      <Text className="text-sm text-ink-muted" selectable>
-                        {appointment.doctorName}
-                      </Text>
-                    </View>
-                    <View className="rounded-full bg-surface-muted px-3 py-1">
-                      <Text className="text-xs font-semibold uppercase text-ink-muted">
-                        {visitStatusLabel(
-                          appointment.status,
-                          appointment.dbStatus,
-                          "admin",
-                          appointment.startsAt,
-                          new Date(now),
-                          appointment,
-                        )}
-                      </Text>
-                    </View>
-                  </View>
-                  <Text className="text-sm text-ink" selectable>
-                    {when}
-                  </Text>
-                  {appointment.proxyTag ? (
-                    <Text className="text-sm text-ink-muted" selectable>
-                      {appointment.proxyTag}
-                    </Text>
-                  ) : null}
-                  {appointment.status === "upcoming" &&
-                  new Date(appointment.endsAt).getTime() > now ? (
-                    <View className="flex-row flex-wrap gap-2 border-t border-surface-muted pt-3">
-                      {/* Once checked in the visit is in the queue; the server refuses moves. */}
-                      {appointment.sessionId && !appointment.checkedInAt ? (
-                        <Pressable
-                          accessibilityLabel={`Change session for ${appointment.beneficiaryName}`}
-                          accessibilityRole="button"
-                          className="min-h-11 flex-1 items-center justify-center rounded-xl border border-primary px-3 web:hover:opacity-90"
-                          onPress={() => setMoveTarget(appointment)}
-                        >
-                          <Text className="text-sm font-semibold text-primary">Change session</Text>
-                        </Pressable>
-                      ) : null}
-                      <Pressable
-                        accessibilityLabel={`Cancel booking for ${appointment.beneficiaryName}`}
-                        accessibilityRole="button"
-                        accessibilityState={{
-                          busy: cancelMutation.isPending && cancelMutation.variables === appointment.id,
-                        }}
-                        className="min-h-11 flex-1 items-center justify-center rounded-xl border border-ink-muted px-3 web:hover:opacity-90"
-                        disabled={cancelMutation.isPending}
-                        onPress={() => void cancelBooking(appointment)}
-                      >
-                        <Text className="text-sm font-semibold text-ink-muted">Cancel</Text>
-                      </Pressable>
-                    </View>
-                  ) : null}
-                </Card>
-              );
-            })
-          )}
-
-          {hasNextPage ? (
-            <Pressable
-              accessibilityLabel="Load more appointments"
-              accessibilityRole="button"
-              accessibilityState={{ busy: isFetchingNextPage }}
-              className="min-h-12 items-center justify-center rounded-xl border border-primary px-4 web:hover:opacity-90"
-              disabled={isFetchingNextPage}
-              onPress={() => void appointmentsQuery.fetchNextPage()}
-            >
-              <Text className="font-semibold text-primary">
-                {isFetchingNextPage ? "Loading…" : "Load more"}
-              </Text>
-            </Pressable>
+        </View>
+      ),
+    },
+    {
+      key: "when",
+      header: "When",
+      width: "md",
+      render: (row) => (
+        <View className="gap-0.5">
+          <Text variant="body-compact">{row.sessionDate ? format(parseISO(row.sessionDate), "EEE d MMM") : "—"}</Text>
+          {row.startsAt && row.endsAt ? (
+            <Text tone="muted" variant="caption">
+              {formatSessionRange({ startsAt: row.startsAt, endsAt: row.endsAt })}
+            </Text>
           ) : null}
-        </ScrollView>
+        </View>
+      ),
+    },
+    {
+      key: "status",
+      header: "Status",
+      width: "md",
+      render: (row) => <AdminStatusChip status={chipFor(row)} />,
+    },
+    {
+      key: "actions",
+      header: "Actions",
+      width: "xl",
+      align: "end",
+      render: (row) =>
+        row.kind === "appointment" &&
+        (row.status === "booked" || row.status === "checked_in") &&
+        row.endsAt &&
+        new Date(row.endsAt).getTime() > now ? (
+          <View className="flex-row flex-wrap justify-end gap-2">
+            {/* Once checked in the visit is in the queue; the server refuses moves. */}
+            {row.sessionId && row.status === "booked" ? (
+              <Button
+                accessibilityLabel={`Change session for ${row.patientName}`}
+                label="Change session"
+                onPress={() => setMoveTarget(row)}
+                size="compact"
+                variant="secondary"
+              />
+            ) : null}
+            <Button
+              accessibilityLabel={`Cancel booking for ${row.patientName}`}
+              disabled={cancelMutation.isPending}
+              label="Cancel"
+              loading={cancelMutation.isPending && cancelMutation.variables === row.id}
+              onPress={() => void cancelBooking(row)}
+              size="compact"
+              variant="danger-outline"
+            />
+          </View>
+        ) : null,
+    },
+  ];
+
+  return (
+    <AdminScreen refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
+      <AdminPageHeader subtitle="Bookings and waitlists by visit date" title="Appointments" />
+      <StatusBanner message={banner?.message} onDismiss={() => setBanner(null)} tone={banner?.tone} />
+
+      <View className="gap-3">
+        <View className="w-full max-w-patient">
+          <SegmentedControl
+            accessibilityLabel="When"
+            onChange={(next) => {
+              setPeriod(next);
+              setStatus("all");
+            }}
+            options={[
+              { value: "today", label: "Today" },
+              { value: "upcoming", label: "Upcoming" },
+              { value: "past", label: "Past" },
+            ]}
+            value={period}
+          />
+        </View>
+        <FilterPills
+          accessibilityLabel="Status"
+          onChange={setStatus}
+          pills={statusPills.map((pill) => ({ value: pill.value, label: pill.label, count: counts?.[pill.countKey] }))}
+          value={status}
+        />
+        <FormTextInput
+          accessibilityLabel="Search by patient or doctor"
+          autoCapitalize="none"
+          autoCorrect={false}
+          onChangeText={setInput}
+          placeholder="Search patient or doctor"
+          value={input}
+        />
+      </View>
+
+      {listQuery.isPending ? (
+        <CardSkeleton lines={6} />
+      ) : listQuery.isError && !listQuery.data ? (
+        <ErrorState message={errorText(listQuery.error, "Could not load appointments.")} onRetry={() => void listQuery.refetch()} />
+      ) : (
+        <>
+          <RefreshErrorNotice
+            message={
+              listQuery.isError
+                ? errorText(listQuery.error, "Could not refresh appointments.")
+                : countsQuery.isError
+                  ? errorText(countsQuery.error, "Could not load the counts.")
+                  : null
+            }
+          />
+          <Table
+            accessibilityLabel="Appointments"
+            columns={columns}
+            empty={
+              <Text tone="muted" variant="body">
+                {search.trim() ? `Nothing matches “${search.trim()}”.` : "No appointments match these filters."}
+              </Text>
+            }
+            rowKey={(row) => `${row.kind}:${row.id}`}
+            rows={rows}
+          />
+          {listQuery.hasNextPage ? (
+            <Button
+              className="self-start"
+              label="Load more"
+              loading={listQuery.isFetchingNextPage}
+              loadingLabel="Loading…"
+              onPress={() => void listQuery.fetchNextPage()}
+              size="compact"
+              variant="secondary"
+            />
+          ) : null}
+        </>
       )}
 
-      {moveTarget ? (
+      {moveTarget && moveTarget.sessionId ? (
         <MoveSessionSheet
           key={moveTarget.id}
           appointmentId={moveTarget.id}
@@ -266,9 +299,9 @@ export default function AdminAppointmentsScreen() {
               setMoveTarget(null);
             }
           }}
-          onMoved={() => setBanner(`Moved ${moveTarget.beneficiaryName}'s booking.`)}
+          onMoved={() => setBanner({ message: `Moved ${moveTarget.patientName}'s booking.`, tone: "success" })}
         />
       ) : null}
-    </View>
+    </AdminScreen>
   );
 }

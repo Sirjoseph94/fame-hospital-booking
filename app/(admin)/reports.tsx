@@ -1,22 +1,30 @@
 import { useMemo, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { RefreshControl, View } from "react-native";
 import { format, parseISO, subDays } from "date-fns";
 
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
+import { AdminScreen } from "@/components/admin/admin-screen";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
 import { RefreshErrorNotice } from "@/components/ui/refresh-error-notice";
-import { SchedulingStatePanel } from "@/components/ui/scheduling-state-panel";
-import { ScreenLoadingSkeleton, VisitListSkeleton } from "@/components/ui/skeleton";
-import { useBreakpoint } from "@/lib/platform";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { CardSkeleton } from "@/components/ui/skeleton";
+import { Table, type TableColumn } from "@/components/ui/table";
+import { Text } from "@/components/ui/text";
+import { useHospitalClock } from "@/lib/hooks/use-hospital-clock";
 import { useVisitReport } from "@/lib/queries/visit-flow";
-import { noShowRate, type VisitReport } from "@/lib/services/reports";
+import type { VisitReport } from "@/lib/services/reports";
 
-const RANGES = [
-  { days: 7, label: "7 days" },
-  { days: 30, label: "30 days" },
-  { days: 90, label: "90 days" },
-] as const;
+type RangeValue = "7" | "30" | "90";
+type DoctorRow = VisitReport["doctors"][number];
+
+/** No-show rates above this are shown in red. */
+const HIGH_NO_SHOW_PERCENT = 10;
+
+function percent(value: number | null): string {
+  return value === null ? "–" : `${Math.round(value)}%`;
+}
 
 function minutes(value: number | null): string {
   if (value === null) return "–";
@@ -25,21 +33,35 @@ function minutes(value: number | null): string {
   return `${Math.floor(total / 60)} h ${total % 60} min`;
 }
 
-function Stat({ label, value, hint, tone = "text-ink" }: { label: string; value: string; hint?: string; tone?: string }) {
+function StatTile({ label, value, hint, alert = false }: { label: string; value: string; hint?: string; alert?: boolean }) {
   return (
-    <View accessibilityLabel={`${label}: ${value}${hint ? `, ${hint}` : ""}`} className="min-w-[45%] flex-1 rounded-xl bg-surface-muted p-3">
-      <Text className={`text-2xl font-bold ${tone}`}>{value}</Text>
-      <Text className="text-sm font-medium text-ink">{label}</Text>
-      {hint ? <Text className="text-xs text-ink-muted">{hint}</Text> : null}
-    </View>
+    <Card className="min-w-col-lg flex-1 gap-1 p-5">
+      <Text tone="muted" variant="admin-header">
+        {label}
+      </Text>
+      <Text accessibilityLabel={`${label}: ${value}${hint ? `, ${hint}` : ""}`} tone={alert ? "danger" : "ink"} variant="admin-title">
+        {value}
+      </Text>
+      {hint ? (
+        <Text tone="muted" variant="caption">
+          {hint}
+        </Text>
+      ) : null}
+    </Card>
   );
 }
 
-/** Daily attended vs missed, as simple horizontal bars (largest day = full width). */
+/** Daily seen vs no-shows as horizontal bars (busiest day = full width). */
 function DayBars({ days }: { days: VisitReport["days"] }) {
   const max = Math.max(1, ...days.map((day) => day.seen + day.noShow));
   const shown = days.filter((day) => day.booked > 0).slice(-14);
-  if (shown.length === 0) return null;
+  if (shown.length === 0) {
+    return (
+      <Text tone="muted" variant="body-compact">
+        No visits in this period.
+      </Text>
+    );
+  }
   return (
     <View className="gap-2">
       {shown.map((day) => (
@@ -48,43 +70,34 @@ function DayBars({ days }: { days: VisitReport["days"] }) {
           accessibilityLabel={`${format(parseISO(day.dateYmd), "EEEE d MMMM")}: ${day.seen} seen, ${day.noShow} no-shows, ${day.booked} booked`}
           className="flex-row items-center gap-3"
         >
-          <Text className="w-20 text-xs text-ink-muted">{format(parseISO(day.dateYmd), "EEE d MMM")}</Text>
-          <View className="h-3 min-w-0 flex-1 flex-row overflow-hidden rounded-full bg-surface-muted">
-            {day.seen > 0 ? <View className="h-full bg-available" style={{ width: `${(day.seen / max) * 100}%` }} /> : null}
+          <Text className="w-col-xs" tone="muted" variant="caption">
+            {format(parseISO(day.dateYmd), "EEE d")}
+          </Text>
+          <View className="h-3 min-w-0 flex-1 flex-row overflow-hidden rounded-full bg-divider">
+            {day.seen > 0 ? <View className="h-full bg-primary" style={{ width: `${(day.seen / max) * 100}%` }} /> : null}
             {day.noShow > 0 ? <View className="h-full bg-danger" style={{ width: `${(day.noShow / max) * 100}%` }} /> : null}
           </View>
-          <Text className="w-14 text-right text-xs text-ink-muted">
+          <Text className="w-col-xs text-right" tone="muted" variant="caption">
             {day.seen}/{day.booked}
           </Text>
         </View>
       ))}
-      <View className="flex-row gap-4 pt-1">
-        <View className="flex-row items-center gap-1">
-          <View className="h-2.5 w-2.5 rounded-full bg-available" />
-          <Text className="text-xs text-ink-muted">Seen</Text>
-        </View>
-        <View className="flex-row items-center gap-1">
-          <View className="h-2.5 w-2.5 rounded-full bg-danger" />
-          <Text className="text-xs text-ink-muted">No-show</Text>
-        </View>
-        <Text className="text-xs text-ink-muted">Right: seen / booked</Text>
-      </View>
+      <Text tone="muted" variant="caption">
+        Green: seen. Red: no-shows. Right: seen of booked.
+      </Text>
     </View>
   );
 }
 
-/** Admin: attendance, no-shows and waiting times. */
+/** Admin: attendance, no-shows and waiting times over the last 7, 30 or 90 days. */
 export default function AdminReportsScreen() {
-  const isWide = useBreakpoint() !== "phone";
-  const [rangeDays, setRangeDays] = useState<number>(30);
+  const { todayYmd } = useHospitalClock();
+  const [range, setRange] = useState<RangeValue>("30");
   const [refreshing, setRefreshing] = useState(false);
   const { fromYmd, toYmd } = useMemo(() => {
-    const today = new Date();
-    return {
-      fromYmd: format(subDays(today, rangeDays - 1), "yyyy-MM-dd"),
-      toYmd: format(today, "yyyy-MM-dd"),
-    };
-  }, [rangeDays]);
+    const today = parseISO(`${todayYmd}T12:00:00`);
+    return { fromYmd: format(subDays(today, Number(range) - 1), "yyyy-MM-dd"), toYmd: todayYmd };
+  }, [range, todayYmd]);
   const reportQuery = useVisitReport(fromYmd, toYmd);
   const report = reportQuery.data;
 
@@ -97,125 +110,134 @@ export default function AdminReportsScreen() {
     }
   };
 
-  const rate = report ? noShowRate(report.totals) : null;
+
+  const columns: TableColumn<DoctorRow>[] = [
+    {
+      key: "doctor",
+      header: "Doctor",
+      width: "lg",
+      grow: true,
+      render: (row) => (
+        <View className="gap-0.5">
+          <Text bold variant="body">
+            {row.name}
+          </Text>
+          {row.specialty ? (
+            <Text tone="muted" variant="caption">
+              {row.specialty}
+            </Text>
+          ) : null}
+        </View>
+      ),
+    },
+    { key: "sessions", header: "Sessions", width: "sm", align: "end", render: (row) => <Text variant="body-compact">{row.sessions}</Text> },
+    { key: "booked", header: "Booked", width: "sm", align: "end", render: (row) => <Text variant="body-compact">{row.booked}</Text> },
+    { key: "seen", header: "Seen", width: "sm", align: "end", render: (row) => <Text variant="body-compact">{row.seen}</Text> },
+    {
+      key: "no-show",
+      header: "No-show rate",
+      width: "lg",
+      render: (row) => {
+        const doctorRate = row.noShowPct;
+        const high = doctorRate !== null && doctorRate > HIGH_NO_SHOW_PERCENT;
+        return (
+          <View className="w-full flex-row items-center gap-2">
+            <View aria-hidden className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-divider">
+              {doctorRate ? (
+                <View className={`h-full rounded-full ${high ? "bg-danger" : "bg-primary"}`} style={{ width: `${Math.min(doctorRate, 100)}%` }} />
+              ) : null}
+            </View>
+            <Text bold={high} className="w-col-xs text-right" tone={high ? "danger" : "ink"} variant="body-compact">
+              {percent(doctorRate)}
+            </Text>
+          </View>
+        );
+      },
+    },
+    { key: "wait", header: "Avg wait", width: "sm", align: "end", render: (row) => <Text variant="body-compact">{minutes(row.avgWaitMinutes)}</Text> },
+  ];
 
   return (
-    <View className="flex-1 bg-surface-muted">
-      <AdminPageHeader inset title="Reports" />
-      <View accessibilityRole="tablist" className="flex-row gap-2 px-4 pb-2">
-        {RANGES.map((range) => {
-          const selected = range.days === rangeDays;
-          return (
-            <Pressable
-              key={range.days}
-              accessibilityLabel={`Last ${range.label}`}
-              accessibilityRole="tab"
-              accessibilityState={{ selected }}
-              className={[
-                "min-h-11 flex-1 items-center justify-center rounded-xl border px-2 web:hover:opacity-90",
-                selected ? "border-primary bg-primary" : "border-ink-muted bg-surface",
-              ].join(" ")}
-              onPress={() => setRangeDays(range.days)}
-            >
-              <Text className={`text-sm font-semibold ${selected ? "text-surface" : "text-ink"}`}>
-                Last {range.label}
-              </Text>
-            </Pressable>
-          );
-        })}
+    <AdminScreen refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
+      <AdminPageHeader
+        subtitle={`${format(parseISO(fromYmd), "d MMM")} – ${format(parseISO(toYmd), "d MMM yyyy")}, by visit date`}
+        title="Reports"
+      />
+      <View className="w-full max-w-patient">
+        <SegmentedControl
+          accessibilityLabel="Period"
+          onChange={setRange}
+          options={[
+            { value: "7", label: "Last 7 days" },
+            { value: "30", label: "Last 30 days" },
+            { value: "90", label: "Last 90 days" },
+          ]}
+          value={range}
+        />
       </View>
 
       {reportQuery.isPending ? (
-        <ScreenLoadingSkeleton>
-          <VisitListSkeleton count={3} />
-        </ScreenLoadingSkeleton>
-      ) : reportQuery.isError && !report ? (
-        <View className="flex-1 justify-center px-4">
-          <SchedulingStatePanel
-            message={reportQuery.error instanceof Error ? reportQuery.error.message : "Could not load the report."}
-            onRetry={() => void reportQuery.refetch()}
-          />
+        <View className="gap-4">
+          <CardSkeleton lines={2} />
+          <CardSkeleton lines={5} />
         </View>
+      ) : reportQuery.isError && !report ? (
+        <ErrorState
+          message={reportQuery.error instanceof Error ? reportQuery.error.message : "Could not load the report."}
+          onRetry={() => void reportQuery.refetch()}
+        />
       ) : report ? (
-        <ScrollView
-          contentContainerClassName="w-full max-w-admin gap-4 self-center px-4 pb-8 pt-2 md:px-8"
-          contentInsetAdjustmentBehavior="automatic"
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
-        >
+        <>
           <RefreshErrorNotice message={reportQuery.isError ? "Could not refresh the report." : null} />
-          <Text className="px-1 text-sm text-ink-muted">
-            {format(parseISO(fromYmd), "d MMM")} – {format(parseISO(toYmd), "d MMM yyyy")}, by visit date. Session bookings only.
-          </Text>
-
           {report.totals.booked + report.totals.cancelled === 0 ? (
             <EmptyState message="No bookings in this period yet." />
           ) : (
             <>
-              <Card style={{ gap: 10 }}>
-                <Text accessibilityRole="header" className="text-base font-semibold text-ink">
-                  Attendance
-                </Text>
-                <View className="flex-row flex-wrap gap-2">
-                  <Stat label="Booked" value={String(report.totals.booked)} hint={`${report.totals.upcoming} still upcoming`} />
-                  <Stat label="Seen" tone="text-available" value={String(report.totals.seen)} />
-                  <Stat
-                    hint="of visits that are over"
-                    label="No-show rate"
-                    tone={rate !== null && rate >= 15 ? "text-danger" : "text-ink"}
-                    value={rate === null ? "–" : `${rate}%`}
-                  />
-                  <Stat label="Cancelled" value={String(report.totals.cancelled)} />
-                </View>
-              </Card>
-
-              <Card style={{ gap: 10 }}>
-                <Text accessibilityRole="header" className="text-base font-semibold text-ink">
-                  Waiting times
-                </Text>
-                <View className="flex-row flex-wrap gap-2">
-                  <Stat hint="check-in to being called" label="Average wait" value={minutes(report.totals.avgWaitMinutes)} />
-                  <Stat hint="called in to marked seen" label="Average visit" value={minutes(report.totals.avgVisitMinutes)} />
-                </View>
-                {report.totals.avgWaitMinutes === null ? (
-                  <Text className="text-xs text-ink-muted">
-                    Waiting times appear once patients check in and doctors call them in from the queue.
-                  </Text>
-                ) : null}
-              </Card>
-
-              <View className={isWide ? "flex-row items-start gap-4" : "gap-4"}>
-                <View className={isWide ? "min-w-0 flex-1" : ""}>
-                  <Card style={{ gap: 10 }}>
-                    <Text accessibilityRole="header" className="text-base font-semibold text-ink">
-                      By doctor
-                    </Text>
-                    {report.doctors.map((doctor) => {
-                      const doctorRate = noShowRate(doctor);
-                      return (
-                        <View key={doctor.doctorId} className="gap-0.5 border-t border-surface-muted pt-2">
-                          <Text className="text-sm font-semibold text-ink">{doctor.name}</Text>
-                          <Text className="text-sm text-ink-muted">
-                            {doctor.booked} booked · {doctor.seen} seen · {doctor.noShow} no-show
-                            {doctorRate !== null ? ` (${doctorRate}%)` : ""} · avg wait {minutes(doctor.avgWaitMinutes)}
-                          </Text>
-                        </View>
-                      );
-                    })}
-                  </Card>
-                </View>
-                <View className={isWide ? "min-w-0 flex-1" : ""}>
-                  <Card style={{ gap: 10 }}>
-                    <Text accessibilityRole="header" className="text-base font-semibold text-ink">
-                      By day
-                    </Text>
-                    <DayBars days={report.days} />
-                  </Card>
-                </View>
+              <View className="flex-row flex-wrap gap-4">
+                <StatTile
+                  hint={`${report.totals.seen} of ${report.totals.booked} booked places seen`}
+                  label="Attendance"
+                  value={percent(report.totals.attendancePct)}
+                />
+                <StatTile
+                  alert={report.totals.noShowPct !== null && report.totals.noShowPct > HIGH_NO_SHOW_PERCENT}
+                  hint={`${report.totals.booked} booked, ${report.totals.noShow} no-shows`}
+                  label="No-show rate"
+                  value={percent(report.totals.noShowPct)}
+                />
+                <StatTile hint="check-in to being called in" label="Average wait" value={minutes(report.totals.avgWaitMinutes)} />
+                <StatTile
+                  hint={`${report.totals.booked} of ${report.totals.capacity} places in ${report.totals.sessions} session${report.totals.sessions === 1 ? "" : "s"}`}
+                  label="Places filled"
+                  value={percent(report.totals.placesFilledPct)}
+                />
               </View>
+
+              <View className="gap-3">
+                <Text accessibilityRole="header" variant="admin-section">
+                  By doctor
+                </Text>
+                <Table accessibilityLabel="By doctor" columns={columns} rowKey={(row) => row.doctorId} rows={report.doctors} />
+              </View>
+
+              <Card className="gap-3 p-5">
+                <Text accessibilityRole="header" variant="admin-section">
+                  By day
+                </Text>
+                <DayBars days={report.days} />
+              </Card>
+
+              <Text tone="muted" variant="caption">
+                Waiting time runs from check-in to being called in, for patients who checked in. Attendance is seen out of
+                booked places, including {report.totals.upcoming} not over yet; the no-show rate counts only visits that are
+                over. Cancelled sessions are left out entirely, and individually cancelled bookings aren&apos;t counted as
+                booked ({report.totals.cancelled} in this period). Average visit (called in to seen):{" "}
+                {minutes(report.totals.avgVisitMinutes)}.
+              </Text>
             </>
           )}
-        </ScrollView>
+        </>
       ) : null}
-    </View>
+    </AdminScreen>
   );
 }

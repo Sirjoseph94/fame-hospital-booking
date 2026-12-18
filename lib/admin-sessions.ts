@@ -47,6 +47,54 @@ export function waitingInRunningSessions(
   return runningSessions(sessions, hospitalNow).reduce((sum, session) => sum + session.waiting, 0);
 }
 
+export interface DayTotals {
+  booked: number;
+  waiting: number;
+  withDoctor: number;
+  seen: number;
+  noShow: number;
+}
+
+/** Today's totals row, over sessions that aren't cancelled. */
+export function dayTotals(
+  rows: readonly (DayTotals & { status: ClinicSessionStatus })[],
+): DayTotals {
+  return rows
+    .filter((row) => row.status !== "cancelled")
+    .reduce<DayTotals>(
+      (total, row) => ({
+        booked: total.booked + row.booked,
+        waiting: total.waiting + row.waiting,
+        withDoctor: total.withDoctor + row.withDoctor,
+        seen: total.seen + row.seen,
+        noShow: total.noShow + row.noShow,
+      }),
+      { booked: 0, waiting: 0, withDoctor: 0, seen: 0, noShow: 0 },
+    );
+}
+
+/** "X of Y places booked · full · N on the waitlist". */
+export function capacityLine(booked: number, capacity: number, waitlistCount: number): string {
+  return [
+    `${booked} of ${capacity} places booked`,
+    capacity > 0 && booked >= capacity ? "full" : null,
+    waitlistCount > 0 ? `${waitlistCount} on the waitlist` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+const WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** "Weekly on Mon, Wed for 4 weeks" (weekdays Monday-first). */
+export function repeatRule(series: { weekdays: readonly number[]; weeks: number }): string {
+  const days = [...series.weekdays]
+    .sort((left, right) => ((left + 6) % 7) - ((right + 6) % 7))
+    .map((weekday) => WEEKDAY_SHORT[weekday])
+    .filter(Boolean);
+  return `Weekly on ${days.join(", ")} for ${series.weeks} week${series.weeks === 1 ? "" : "s"}`;
+}
+
 /** "08:00–12:00". */
 export function formatSessionRange(session: Pick<SessionTimes, "startsAt" | "endsAt">): string {
   return `${format(parseISO(session.startsAt), "HH:mm")}–${format(parseISO(session.endsAt), "HH:mm")}`;

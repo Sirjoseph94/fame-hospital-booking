@@ -18,30 +18,26 @@ import { CardSkeleton } from "@/components/ui/skeleton";
 import { Table, type TableColumn } from "@/components/ui/table";
 import { Text } from "@/components/ui/text";
 import { nextUpcomingSession, runningSessions, sessionName } from "@/lib/admin-sessions";
-import type { DoctorAgendaVisit } from "@/lib/doctor-agenda-helpers";
 import { useHospitalClock } from "@/lib/hooks/use-hospital-clock";
-import { useBeneficiaryBirthDates } from "@/lib/queries/beneficiaries";
+import { useReceptionQueue } from "@/lib/queries/admin-console";
 import { useDoctorRoster } from "@/lib/queries/doctors";
 import { useHospitalSettings } from "@/lib/queries/hospital-settings";
-import { useCheckIn, useSessionProgress, useSessionQueue } from "@/lib/queries/visit-flow";
+import { useCheckIn, useSessionProgress } from "@/lib/queries/visit-flow";
 import { queryKeys } from "@/lib/query/keys";
 import { useRefreshOnFocus } from "@/lib/query/use-refresh-on-focus";
-import { birthYear, matchesReceptionSearch, receptionNote, receptionOrder } from "@/lib/reception";
+import { matchesReceptionSearch, receptionNote } from "@/lib/reception";
+import type { QueueState, ReceptionQueueEntry } from "@/lib/services/admin-console";
 import { SchedulingError } from "@/lib/services/scheduling";
 import { formatRoom } from "@/lib/session-groups";
 import { hospitalWallClock } from "@/lib/time-zone";
-import { visitStage } from "@/lib/visit-status-label";
-import type { VisitStage } from "@/types/scheduling";
+type ReceptionRow = ReceptionQueueEntry;
 
-type ReceptionRow = DoctorAgendaVisit & { birthYear?: string };
-
-const chipByStage: Record<VisitStage, { status: AdminStatus; label?: string }> = {
-  booked: { status: "booked", label: "Not arrived" },
+const chipByState: Record<QueueState, { status: AdminStatus; label?: string }> = {
+  not_arrived: { status: "booked", label: "Not arrived" },
   waiting: { status: "waiting" },
-  "with-doctor": { status: "with-doctor" },
+  with_doctor: { status: "with-doctor" },
   seen: { status: "seen" },
-  "no-show": { status: "no-show" },
-  cancelled: { status: "cancelled" },
+  no_show: { status: "no-show" },
 };
 
 function errorText(cause: unknown, fallback: string): string {
@@ -62,20 +58,18 @@ export default function AdminReceptionScreen() {
 
   const running = runningSessions(progressQuery.data ?? [], now);
   const selected = running.find((session) => session.sessionId === params.session) ?? running[0];
-  const queueQuery = useSessionQueue(selected?.sessionId, { live: true });
+  const queueQuery = useReceptionQueue(selected?.sessionId, { live: true });
   useRefreshOnFocus([queryKeys.sessionProgress(todayYmd), queryKeys.appointments.all]);
 
-  // A previous session's queue can still be cached while the next one loads.
-  const queue = queueQuery.data && queueQuery.data.session.id === selected?.sessionId ? queueQuery.data : undefined;
-  const dobById = useBeneficiaryBirthDates((queue?.visits ?? []).map((visit) => visit.accountHolderId));
+  const queue = queueQuery.data;
   const doctorById = new Map((rosterQuery.data ?? []).map((doctor) => [doctor.id, doctor]));
   const doctorName = (doctorId: string) => doctorById.get(doctorId)?.name ?? "Doctor";
 
-  const allRows: ReceptionRow[] = receptionOrder(queue?.visits ?? []).map((visit) => ({
-    ...visit,
-    birthYear: birthYear(dobById.get(visit.beneficiaryId)),
-  }));
-  const rows = allRows.filter((row) => matchesReceptionSearch(row, search));
+  // Already in reception order: with doctor, waiting (arrival), not arrived, seen, no-show.
+  const allRows: ReceptionRow[] = queue ?? [];
+  const rows = allRows.filter((row) =>
+    matchesReceptionSearch({ beneficiaryName: row.patientName, birthYear: row.yearOfBirth?.toString() }, search),
+  );
 
   /** A real instant (e.g. an arrival) as hospital wall-clock "HH:mm". */
   const hospitalTime = (date: Date) => format(timeZone ? hospitalWallClock(timeZone, date) : date, "HH:mm");
@@ -89,15 +83,15 @@ export default function AdminReceptionScreen() {
   const markArrived = async (row: ReceptionRow) => {
     setBanner(null);
     try {
-      const result = await checkIn.mutateAsync({ appointmentId: row.id });
+      const result = await checkIn.mutateAsync({ appointmentId: row.appointmentId });
       setBanner({
         tone: "success",
         message: result.already
-          ? `${row.beneficiaryName} was already marked as arrived. Queue place ${result.queueNumber}.`
-          : `${row.beneficiaryName} marked as arrived at ${hospitalTime(new Date())}. Queue place ${result.queueNumber}.`,
+          ? `${row.patientName} was already marked as arrived. Queue place ${result.queueNumber}.`
+          : `${row.patientName} marked as arrived at ${hospitalTime(new Date())}. Queue place ${result.queueNumber}.`,
       });
     } catch (cause) {
-      setBanner({ tone: "error", message: errorText(cause, `Could not mark ${row.beneficiaryName} as arrived. Try again.`) });
+      setBanner({ tone: "error", message: errorText(cause, `Could not mark ${row.patientName} as arrived. Try again.`) });
     }
   };
 
@@ -128,14 +122,15 @@ export default function AdminReceptionScreen() {
       grow: true,
       render: (row) => {
         const note = receptionNote({
-          birthYear: row.birthYear,
+          birthYear: row.yearOfBirth?.toString(),
           relationship: row.relationship,
-          accountHolderName: row.accountHolderName,
+          accountHolderName: row.holderName ?? "their family",
+          accessNeeds: row.accessNeeds,
         });
         return (
           <View className="gap-0.5">
             <Text bold selectable variant="body">
-              {row.beneficiaryName}
+              {row.patientName}
             </Text>
             {note ? (
               <Text selectable tone="muted" variant="caption">
@@ -150,17 +145,25 @@ export default function AdminReceptionScreen() {
       key: "status",
       header: "Status",
       width: "md",
-      render: (row) => <AdminStatusChip {...chipByStage[visitStage(row)]} />,
+      render: (row) => <AdminStatusChip {...chipByState[row.queueState]} />,
     },
     {
       key: "arrived",
       header: "Arrived",
       width: "sm",
-      render: (row) => (
-        <Text tone={row.checkedInAt ? "ink" : "muted"} variant="body-compact">
-          {row.checkedInAt ? hospitalTime(parseISO(row.checkedInAt)) : "—"}
-        </Text>
-      ),
+      render: (row) =>
+        row.checkedInAt ? (
+          <View className="gap-0.5">
+            <Text variant="body-compact">{hospitalTime(parseISO(row.checkedInAt))}</Text>
+            <Text tone="muted" variant="caption">
+              {row.checkedInByStaff ? "Reception" : "Poster"}
+            </Text>
+          </View>
+        ) : (
+          <Text tone="muted" variant="body-compact">
+            —
+          </Text>
+        ),
     },
     {
       key: "action",
@@ -168,11 +171,11 @@ export default function AdminReceptionScreen() {
       width: "md",
       align: "end",
       render: (row) =>
-        visitStage(row) === "booked" ? (
+        row.queueState === "not_arrived" ? (
           <Button
-            accessibilityLabel={`Mark ${row.beneficiaryName} arrived`}
+            accessibilityLabel={`Mark ${row.patientName} arrived`}
             label="Mark arrived"
-            loading={checkIn.isPending && checkIn.variables?.appointmentId === row.id}
+            loading={checkIn.isPending && checkIn.variables?.appointmentId === row.appointmentId}
             loadingLabel="Marking…"
             disabled={checkIn.isPending}
             onPress={() => void markArrived(row)}
@@ -208,7 +211,7 @@ export default function AdminReceptionScreen() {
               ? `The next session today is ${sessionName(doctorName(nextSession.doctorId), nextSession)}. Its queue opens here when it starts.`
               : "There are no more sessions today."
           }
-          onAction={() => router.navigate("/today")}
+          onAction={() => router.navigate("/dashboard")}
           title="No session is running right now"
         />
       ) : (
@@ -272,7 +275,7 @@ export default function AdminReceptionScreen() {
                   {allRows.length === 0 ? "No bookings in this session yet." : `Nobody matches “${search.trim()}”.`}
                 </Text>
               }
-              rowKey={(row) => row.id}
+              rowKey={(row) => row.appointmentId}
               rows={rows}
             />
           )}

@@ -1,27 +1,16 @@
 import {
+  capacityLine,
+  dayTotals,
   formatSessionRange,
+  repeatRule,
   nextUpcomingSession,
   runningSessions,
   sessionName,
   sessionRunState,
   waitingInRunningSessions,
 } from "@/lib/admin-sessions";
-import { birthYear, matchesReceptionSearch, receptionNote, receptionOrder } from "@/lib/reception";
+import { appointmentNote, matchesReceptionSearch, ordinal, receptionNote } from "@/lib/reception";
 import { hospitalWallClock } from "@/lib/time-zone";
-import type { Appointment } from "@/types/scheduling";
-
-const visit = (id: string, extra: Partial<Appointment> = {}): Appointment => ({
-  id,
-  accountHolderId: "u",
-  beneficiaryId: "b",
-  doctorId: "d",
-  sessionId: "s",
-  type: "in-clinic",
-  status: "upcoming",
-  dbStatus: "confirmed",
-  source: "patient",
-  ...extra,
-});
 
 const session = (id: string, start: string, end: string, extra: { status?: "scheduled" | "cancelled"; waiting?: number } = {}) => ({
   id,
@@ -69,34 +58,31 @@ describe("session run state", () => {
     expect(nextUpcomingSession(rows, now)?.id).toBe("next");
   });
 
+  it("totals today's sessions, leaving out cancelled ones", () => {
+    const counts = { booked: 4, waiting: 1, withDoctor: 1, seen: 1, noShow: 1 };
+    expect(
+      dayTotals([
+        { ...counts, status: "scheduled" },
+        { ...counts, status: "scheduled" },
+        { ...counts, status: "cancelled" },
+      ]),
+    ).toEqual({ booked: 8, waiting: 2, withDoctor: 2, seen: 2, noShow: 2 });
+  });
+
+  it("describes how full a session is", () => {
+    expect(capacityLine(3, 12, 0)).toBe("3 of 12 places booked");
+    expect(capacityLine(12, 12, 2)).toBe("12 of 12 places booked · full · 2 on the waitlist");
+  });
+
+  it("describes a weekly series, Monday first", () => {
+    expect(repeatRule({ weekdays: [3, 0, 1], weeks: 4 })).toBe("Weekly on Mon, Wed, Sun for 4 weeks");
+    expect(repeatRule({ weekdays: [2], weeks: 1 })).toBe("Weekly on Tue for 1 week");
+  });
+
   it("names a session after the doctor and its times", () => {
     const morning = { startsAt: "2026-12-18T08:00:00Z", endsAt: "2026-12-18T12:00:00Z" };
     expect(formatSessionRange(morning)).toBe("08:00–12:00");
     expect(sessionName("Dr. Ama Osei", morning)).toBe("Dr. Ama Osei · 08:00–12:00");
-  });
-});
-
-describe("receptionOrder", () => {
-  it("sorts with doctor, waiting, not arrived, seen, no-show and drops cancelled", () => {
-    const order = receptionOrder([
-      visit("booked-1"),
-      visit("missed", { status: "missed", dbStatus: "no_show", finishedAt: "2026-12-18T09:30:00Z" }),
-      visit("waiting-2", { checkedInAt: "2026-12-18T08:10:00Z", queueNumber: 2 }),
-      visit("seen", { status: "completed", dbStatus: "completed", finishedAt: "2026-12-18T09:00:00Z" }),
-      visit("called", { checkedInAt: "2026-12-18T07:50:00Z", queueNumber: 1, calledAt: "2026-12-18T09:05:00Z" }),
-      visit("booked-2"),
-      visit("waiting-3", { checkedInAt: "2026-12-18T08:20:00Z", queueNumber: 3 }),
-      visit("gone", { status: "cancelled", dbStatus: "cancelled" }),
-    ]);
-    expect(order.map((row) => row.id)).toEqual([
-      "called",
-      "waiting-2",
-      "waiting-3",
-      "booked-1",
-      "booked-2",
-      "seen",
-      "missed",
-    ]);
   });
 });
 
@@ -111,8 +97,6 @@ describe("reception search and note", () => {
   });
 
   it("builds the note line from what's known", () => {
-    expect(birthYear("2018-04-02")).toBe("2018");
-    expect(birthYear(undefined)).toBeUndefined();
     expect(receptionNote({ birthYear: "2018", relationship: "child", accountHolderName: "Sara Mensah" })).toBe(
       "Born 2018 · booked by Sara Mensah",
     );
@@ -120,5 +104,15 @@ describe("reception search and note", () => {
     expect(
       receptionNote({ birthYear: "1950", relationship: "self", accountHolderName: "Ama", accessNeeds: "Wheelchair" }),
     ).toBe("Born 1950 · Wheelchair");
+  });
+});
+
+describe("appointment note", () => {
+  it("orders waitlist places and joins what's known", () => {
+    expect([1, 2, 3, 4, 11, 12, 13, 21, 22].map(ordinal)).toEqual(["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd"]);
+    expect(appointmentNote({ yearOfBirth: 2018, holderName: "Sara Mensah", waitlistPosition: 2 })).toBe(
+      "Born 2018 · booked by Sara Mensah · 2nd on the waitlist",
+    );
+    expect(appointmentNote({})).toBe("");
   });
 });

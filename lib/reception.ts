@@ -1,45 +1,4 @@
-import { visitStage } from "@/lib/visit-status-label";
-import type { Appointment, BeneficiaryRelationship, VisitStage } from "@/types/scheduling";
-
-type ReceptionVisit = Pick<Appointment, "status" | "checkedInAt" | "calledAt" | "queueNumber" | "finishedAt">;
-
-/** Reception order: with doctor, waiting, not arrived, seen, no-show. */
-const stageRank: Record<VisitStage, number> = {
-  "with-doctor": 0,
-  waiting: 1,
-  booked: 2,
-  seen: 3,
-  "no-show": 4,
-  cancelled: 5,
-};
-
-/**
- * Live bookings in the order reception works through them. Waiting patients
- * keep arrival order (queue number); not-arrived keep booking order (the
- * order they come in); finished visits most recent first.
- */
-export function receptionOrder<V extends ReceptionVisit>(visits: readonly V[]): V[] {
-  return visits
-    .map((visit, index) => ({ visit, index, stage: visitStage(visit) }))
-    .filter((row) => row.stage !== "cancelled")
-    .sort((left, right) => {
-      const byStage = stageRank[left.stage] - stageRank[right.stage];
-      if (byStage !== 0) return byStage;
-      if (left.stage === "waiting") return (left.visit.queueNumber ?? 0) - (right.visit.queueNumber ?? 0);
-      if (left.stage === "with-doctor") return (left.visit.calledAt ?? "").localeCompare(right.visit.calledAt ?? "");
-      if (left.stage === "seen" || left.stage === "no-show") {
-        return (right.visit.finishedAt ?? "").localeCompare(left.visit.finishedAt ?? "");
-      }
-      return left.index - right.index;
-    })
-    .map((row) => row.visit);
-}
-
-/** Year from a "yyyy-MM-dd" date of birth, if there is one. */
-export function birthYear(dob: string | undefined): string | undefined {
-  const match = dob ? /^(\d{4})-/.exec(dob) : null;
-  return match ? match[1] : undefined;
-}
+import type { BeneficiaryRelationship } from "@/types/scheduling";
 
 /** Name contains the search, or the year of birth starts with it. */
 export function matchesReceptionSearch(
@@ -60,6 +19,28 @@ export interface ReceptionNoteInput {
   accountHolderName: string;
   /** Reception access needs (wheelchair, interpreter…), shown last when recorded. */
   accessNeeds?: string;
+}
+
+/** "1st", "2nd", "3rd", "11th"… */
+export function ordinal(value: number): string {
+  const tens = value % 100;
+  if (tens >= 11 && tens <= 13) return `${value}th`;
+  return `${value}${["th", "st", "nd", "rd"][value % 10] ?? "th"}`;
+}
+
+/** Appointments note line: year of birth, who booked, waitlist place. */
+export function appointmentNote(row: {
+  yearOfBirth?: number;
+  holderName?: string;
+  waitlistPosition?: number;
+}): string {
+  return [
+    row.yearOfBirth ? `Born ${row.yearOfBirth}` : null,
+    row.holderName ? `booked by ${row.holderName}` : null,
+    row.waitlistPosition ? `${ordinal(row.waitlistPosition)} on the waitlist` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /** The line under a patient's name: "Born 2018 · booked by Sara Mensah". */

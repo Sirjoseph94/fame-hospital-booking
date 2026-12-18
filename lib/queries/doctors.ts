@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { queryKeys } from "@/lib/query/keys";
-import { accountsService } from "@/lib/services/accounts";
 import { schedulingService } from "@/lib/services/scheduling";
 
 /** Active doctors with their next open session (patient booking, name lookups). */
@@ -52,17 +51,6 @@ export function useUpdateDoctorDetails(doctorId: string) {
     onSuccess: (detail) => {
       queryClient.setQueryData(queryKeys.doctors.detail(doctorId), detail);
     },
-    onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: queryKeys.doctors.all }),
-  });
-}
-
-/** Admin: activate / deactivate a user's account. */
-export function useSetAccountActive() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (input: { userId: string; isActive: boolean }) =>
-      accountsService.setProfileActive(input.userId, input.isActive),
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: queryKeys.doctors.all }),
   });
